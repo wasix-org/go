@@ -2,10 +2,10 @@
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
-//go:build wasm
+//go:build (unix && !wasix) || wasip1
 
-package drbg
+package os
 
-func getEntropy() *[SeedSize]byte {
-	panic("FIPS 140-3 entropy generation is not supported on Wasm")
-}
+import "syscall"
+
+const openRootFlags = syscall.O_CLOEXEC

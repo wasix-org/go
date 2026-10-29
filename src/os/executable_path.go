@@ -2,9 +2,11 @@
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
-//go:build aix || openbsd
+//go:build aix || openbsd || (wasix && wasm32)
 
 package os
+
+import "runtime"
 
 // We query the working directory at init, to use it later to search for the
 // executable file
@@ -71,7 +73,7 @@ func isExecutable(path string) error {
 	if !mode.IsRegular() {
 		return ErrPermission
 	}
-	if (mode & 0111) == 0 {
+	if runtime.GOOS != "wasix" && mode&0111 == 0 {
 		return ErrPermission
 	}
 	return nil

@@ -8,6 +8,7 @@ package net
 
 import (
 	"errors"
+	"runtime"
 	"syscall"
 )
 
@@ -49,6 +50,9 @@ func controlRawConn(c syscall.RawConn, addr Addr) error {
 		if operr != nil {
 			return
 		}
+		if runtime.GOOS == "wasix" {
+			return
+		}
 		switch addr := addr.(type) {
 		case *TCPAddr:
 			// There's no guarantee that IP-level socket
@@ -87,6 +91,15 @@ func controlRawConn(c syscall.RawConn, addr Addr) error {
 func controlOnConnSetup(network string, address string, c syscall.RawConn) error {
 	var operr error
 	var fn func(uintptr)
+	if runtime.GOOS == "wasix" {
+		fn = func(s uintptr) {
+			_, operr = syscall.GetsockoptInt(int(s), syscall.SOL_SOCKET, syscall.SO_ERROR)
+		}
+		if err := c.Control(fn); err != nil {
+			return err
+		}
+		return operr
+	}
 	switch network {
 	case "tcp", "udp", "ip":
 		return errors.New("ambiguous network: " + network)

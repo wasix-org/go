@@ -76,6 +76,12 @@ func TestFcntlFlock(t *testing.T) {
 		Type:  syscall.F_WRLCK,
 		Start: 31415, Len: 271828, Whence: 1,
 	}
+	if runtime.GOOS == "wasix" {
+		if err := syscall.FcntlFlock(0, syscall.F_SETLK, &flock); err != syscall.ENOSYS {
+			t.Fatalf("FcntlFlock error = %v, want ENOSYS", err)
+		}
+		return
+	}
 	if os.Getenv("GO_WANT_HELPER_PROCESS") == "" {
 		// parent
 		tempDir := t.TempDir()

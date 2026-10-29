@@ -5,11 +5,24 @@
 package net
 
 import (
+	"errors"
 	"fmt"
 	"reflect"
 	"runtime"
+	"syscall"
 	"testing"
 )
+
+func interfacesUnsupported(t *testing.T, err error) bool {
+	t.Helper()
+	if runtime.GOOS != "wasix" {
+		return false
+	}
+	if !errors.Is(err, syscall.ENOSYS) {
+		t.Fatalf("Interfaces error = %v, want ENOSYS", err)
+	}
+	return true
+}
 
 // loopbackInterface returns an available logical network interface
 // for loopback tests. It returns nil if no suitable interface is
@@ -50,6 +63,9 @@ func ipv6LinkLocalUnicastAddr(ifi *Interface) string {
 
 func TestInterfaces(t *testing.T) {
 	ift, err := Interfaces()
+	if interfacesUnsupported(t, err) {
+		return
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,6 +99,9 @@ func TestInterfaces(t *testing.T) {
 
 func TestInterfaceAddrs(t *testing.T) {
 	ift, err := Interfaces()
+	if interfacesUnsupported(t, err) {
+		return
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -102,6 +121,9 @@ func TestInterfaceAddrs(t *testing.T) {
 
 func TestInterfaceUnicastAddrs(t *testing.T) {
 	ift, err := Interfaces()
+	if interfacesUnsupported(t, err) {
+		return
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -129,6 +151,9 @@ func TestInterfaceUnicastAddrs(t *testing.T) {
 
 func TestInterfaceMulticastAddrs(t *testing.T) {
 	ift, err := Interfaces()
+	if interfacesUnsupported(t, err) {
+		return
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
