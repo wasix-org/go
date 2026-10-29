@@ -32,6 +32,7 @@ package cgo
 #cgo (!windows||!386) CFLAGS: -std=gnu90
 
 #cgo solaris CPPFLAGS: -D_POSIX_PTHREAD_SEMANTICS
+#cgo wasix CFLAGS: -Wno-unused-command-line-argument
 
 */
 import "C"

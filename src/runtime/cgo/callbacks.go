@@ -82,7 +82,7 @@ var _set_crosscall2 = set_crosscall2
 // initialization in a separate thread and return without waiting for this
 // thread to complete the init.
 
-//go:cgo_import_static x_cgo_notify_runtime_init_done
+//go:cgo_import_static x_cgo_notify_runtime_init_done func
 //go:linkname x_cgo_notify_runtime_init_done x_cgo_notify_runtime_init_done
 //go:linkname _cgo_notify_runtime_init_done _cgo_notify_runtime_init_done
 var x_cgo_notify_runtime_init_done byte
@@ -91,7 +91,7 @@ var _cgo_notify_runtime_init_done = &x_cgo_notify_runtime_init_done
 // Sets the traceback, context, and symbolizer functions. See
 // runtime.SetCgoTraceback.
 
-//go:cgo_import_static x_cgo_set_traceback_functions
+//go:cgo_import_static x_cgo_set_traceback_functions func
 //go:linkname x_cgo_set_traceback_functions x_cgo_set_traceback_functions
 //go:linkname _cgo_set_traceback_functions _cgo_set_traceback_functions
 var x_cgo_set_traceback_functions byte
@@ -99,7 +99,7 @@ var _cgo_set_traceback_functions = &x_cgo_set_traceback_functions
 
 // Call the traceback function registered with x_cgo_set_traceback_functions.
 
-//go:cgo_import_static x_cgo_call_traceback_function
+//go:cgo_import_static x_cgo_call_traceback_function func
 //go:linkname x_cgo_call_traceback_function x_cgo_call_traceback_function
 //go:linkname _cgo_call_traceback_function _cgo_call_traceback_function
 var x_cgo_call_traceback_function byte
@@ -107,7 +107,7 @@ var _cgo_call_traceback_function = &x_cgo_call_traceback_function
 
 // Call the symbolizer function registered with x_cgo_set_symbolizer_functions.
 
-//go:cgo_import_static x_cgo_call_symbolizer_function
+//go:cgo_import_static x_cgo_call_symbolizer_function func
 //go:linkname x_cgo_call_symbolizer_function x_cgo_call_symbolizer_function
 //go:linkname _cgo_call_symbolizer_function _cgo_call_symbolizer_function
 var x_cgo_call_symbolizer_function byte

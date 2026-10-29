@@ -231,7 +231,7 @@ func main() {
 		}
 
 		if GOOS != "windows" {
-			if _cgo_thread_start == nil {
+			if GOOS != "wasix" && _cgo_thread_start == nil {
 				throw("_cgo_thread_start missing")
 			}
 			if _cgo_setenv == nil {
@@ -1843,7 +1843,7 @@ func startTheWorldWithSema(now int64, w worldStop) int64 {
 // via libcall.
 func usesLibcall() bool {
 	switch GOOS {
-	case "aix", "darwin", "illumos", "ios", "openbsd", "solaris", "windows":
+	case "aix", "darwin", "illumos", "ios", "openbsd", "solaris", "wasix", "windows":
 		return true
 	}
 	return false
@@ -1853,7 +1853,7 @@ func usesLibcall() bool {
 // system-allocated stack.
 func mStackIsSystemAllocated() bool {
 	switch GOOS {
-	case "aix", "darwin", "plan9", "illumos", "ios", "openbsd", "solaris", "windows":
+	case "aix", "darwin", "plan9", "illumos", "ios", "openbsd", "solaris", "wasix", "windows":
 		return true
 	}
 	return false
@@ -2530,7 +2530,7 @@ func oneNewExtraM() {
 	gp := malg(4096)
 	gp.sched.pc = abi.FuncPCABI0(goexit) + sys.PCQuantum
 	gp.sched.sp = gp.stack.hi
-	gp.sched.sp -= 4 * goarch.PtrSize // extra space in case of reads slightly beyond frame
+	gp.sched.sp -= 4 * goarch.StackPCSize // extra space in case of reads slightly beyond frame
 	gp.sched.lr = 0
 	gp.sched.g = guintptr(unsafe.Pointer(gp))
 	gp.syscallpc = gp.sched.pc
@@ -2922,7 +2922,7 @@ func newm(fn func(), pp *p, id int64) {
 }
 
 func newm1(mp *m) {
-	if iscgo && _cgo_thread_start != nil {
+	if iscgo && GOOS != "wasix" && _cgo_thread_start != nil {
 		var ts cgothreadstart
 		ts.g.set(mp.g0)
 		ts.tls = (*uint64)(unsafe.Pointer(&mp.tls[0]))
@@ -5370,7 +5370,7 @@ func newproc1(fn *funcval, callergp *g, callerpc uintptr, parked bool, waitreaso
 		throw("newproc1: new g is not Gdead")
 	}
 
-	totalSize := uintptr(4*goarch.PtrSize + sys.MinFrameSize) // extra space in case of reads slightly beyond frame
+	totalSize := uintptr(4*goarch.StackPCSize + sys.MinFrameSize) // extra space in case of reads slightly beyond frame
 	totalSize = alignUp(totalSize, sys.StackAlign)
 	sp := newg.stack.hi - totalSize
 	if usesLR {

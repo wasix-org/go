@@ -71,7 +71,11 @@ uintptr_t _cgo_wait_runtime_init_done(void);
 /*
  * Get the low and high boundaries of the stack.
  */
+#ifdef __wasm32__
+int x_cgo_getstackbound(uintptr bounds[2]);
+#else
 void x_cgo_getstackbound(uintptr bounds[2]);
+#endif
 
 /*
  * Calls into the Go tool chain, where all registers are caller save.

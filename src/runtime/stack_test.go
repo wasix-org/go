@@ -181,6 +181,29 @@ func growStackIter(p *int, n int) {
 	}
 }
 
+func TestStackGrowthTraceback(t *testing.T) {
+	root := 42
+	if !stackGrowthTrace(128, &root) {
+		t.Fatal("traceback did not contain recursive frame")
+	}
+	if root != 42 {
+		t.Fatalf("stack root = %d, want 42", root)
+	}
+}
+
+//go:noinline
+func stackGrowthTrace(n int, root *int) bool {
+	var frame [256]byte
+	frame[n%len(frame)] = byte(n)
+	if n != 0 {
+		ok := stackGrowthTrace(n-1, root)
+		return ok && frame[n%len(frame)] == byte(n)
+	}
+	GC()
+	buf := make([]byte, 16<<10)
+	return *root == 42 && strings.Contains(string(buf[:Stack(buf, false)]), "runtime_test.stackGrowthTrace")
+}
+
 func TestStackGrowthCallback(t *testing.T) {
 	t.Parallel()
 	var wg sync.WaitGroup
