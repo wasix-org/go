@@ -117,8 +117,9 @@ func (p *noder) pragcgo(pos syntax.Pos, text string) {
 	case "cgo_import_static":
 		switch {
 		case len(f) == 2 && !isQuoted(f[1]):
+		case len(f) == 3 && !isQuoted(f[1]) && f[2] == "func":
 		default:
-			p.error(syntax.Error{Pos: pos, Msg: `usage: //go:cgo_import_static local`})
+			p.error(syntax.Error{Pos: pos, Msg: `usage: //go:cgo_import_static local [func]`})
 			return
 		}
 	case "cgo_dynamic_linker":

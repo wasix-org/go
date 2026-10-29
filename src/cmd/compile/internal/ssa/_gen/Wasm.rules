@@ -99,6 +99,8 @@
 
 // Lowering truncation
 // Because we ignore the high parts, truncates are just copies.
+(Int64Lo ...) => (Copy ...)
+(Int64Hi x) => (I64ShrU x (I64Const [32]))
 (Trunc64to(32|16|8) ...) => (Copy ...)
 (Trunc32to(16|8)    ...) => (Copy ...)
 (Trunc16to8         ...) => (Copy ...)

@@ -7,6 +7,7 @@ package ssa
 import (
 	"cmd/compile/internal/types"
 	"fmt"
+	"internal/buildcfg"
 )
 
 // an edgeMem records a backedge, together with the memory
@@ -42,6 +43,10 @@ func (r *rewrite) String() string {
 
 // insertLoopReschedChecks inserts rescheduling checks on loop backedges.
 func insertLoopReschedChecks(f *Func) {
+	if !loopReschedChecksEnabled(f.Config) {
+		return
+	}
+
 	// TODO: when split information is recorded in export data, insert checks only on backedges that can be reached on a split-call-free path.
 
 	// Loop reschedule checks compare the stack pointer with
@@ -269,6 +274,11 @@ func insertLoopReschedChecks(f *Func) {
 		sdom = newSparseTree(f, f.Idom())
 		fmt.Printf("after %s = %s\n", f.Name, sdom.treestructure(f.Entry))
 	}
+}
+
+func loopReschedChecksEnabled(c *Config) bool {
+	// wasm32 has no signal-based asynchronous preemption.
+	return buildcfg.Experiment.PreemptibleLoops || c.arch == "wasm32"
 }
 
 // newPhiFor inserts a new Phi function into b,

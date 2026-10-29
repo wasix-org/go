@@ -84,6 +84,7 @@ var okgoarch = []string{
 	"s390x",
 	"sparc64",
 	"wasm",
+	"wasm32",
 }
 
 // The known operating systems.
@@ -94,6 +95,7 @@ var okgoos = []string{
 	"ios",
 	"js",
 	"wasip1",
+	"wasix",
 	"linux",
 	"android",
 	"solaris",
@@ -335,6 +337,9 @@ func compilerEnvLookup(kind string, m map[string]string, goos, goarch string) st
 	}
 	if cc := m[goos+"/"+goarch]; cc != "" {
 		return cc
+	}
+	if goos == "wasix" && goarch == "wasm32" {
+		return "wasixcc"
 	}
 	if cc := m[""]; cc != "" {
 		return cc
@@ -633,6 +638,9 @@ func setup() {
 // duplicated here to avoid version skew in the MustLinkExternal function
 // during bootstrapping.
 func mustLinkExternal(goos, goarch string, cgoEnabled bool) bool {
+	if goos == "wasix" && goarch == "wasm32" {
+		return true
+	}
 	if cgoEnabled {
 		switch goarch {
 		case "mips", "mipsle", "mips64", "mips64le":
@@ -1091,6 +1099,7 @@ var unixOS = map[string]bool{
 	"netbsd":    true,
 	"openbsd":   true,
 	"solaris":   true,
+	"wasix":     true,
 }
 
 // matchtag reports whether the tag matches this build.
@@ -1814,6 +1823,7 @@ var cgoEnabled = map[string]bool{
 	"ios/amd64":       true,
 	"js/wasm":         false,
 	"wasip1/wasm":     false,
+	"wasix/wasm32":    true,
 	"netbsd/386":      true,
 	"netbsd/amd64":    true,
 	"netbsd/arm":      true,

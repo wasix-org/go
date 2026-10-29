@@ -128,6 +128,31 @@ func TestGogoarchTags(t *testing.T) {
 	GOARM64 = old_goarm64
 }
 
+func TestWasmArchitectures(t *testing.T) {
+	oldGOARCH := GOARCH
+	defer func() { GOARCH = oldGOARCH }()
+
+	for _, arch := range []string{"wasm", "wasm32"} {
+		GOARCH = arch
+		if !IsWasmArch() {
+			t.Errorf("IsWasmArch() = false for GOARCH=%s", arch)
+		}
+		name, _ := GOGOARCH()
+		if name != "GOWASM" {
+			t.Errorf("GOGOARCH() name = %q for GOARCH=%s, want GOWASM", name, arch)
+		}
+		want := []string{arch + ".satconv", arch + ".signext"}
+		if got := gogoarchTags(); len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
+			t.Errorf("gogoarchTags() = %v for GOARCH=%s, want %v", got, arch, want)
+		}
+	}
+
+	GOARCH = "amd64"
+	if IsWasmArch() {
+		t.Error("IsWasmArch() = true for GOARCH=amd64")
+	}
+}
+
 var goodFIPS = []string{
 	"v1.0.0",
 	"v1.0.1",

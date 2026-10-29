@@ -564,6 +564,11 @@ func rewriteValueWasm(v *Value) bool {
 		return rewriteValueWasm_OpHmul64(v)
 	case OpHmul64u:
 		return rewriteValueWasm_OpHmul64u(v)
+	case OpInt64Hi:
+		return rewriteValueWasm_OpInt64Hi(v)
+	case OpInt64Lo:
+		v.Op = OpCopy
+		return true
 	case OpInterCall:
 		v.Op = OpWasmLoweredInterCall
 		return true
@@ -2069,6 +2074,21 @@ func rewriteValueWasm_OpHmul64u(v *Value) bool {
 		v16.AddArg2(w1, v2)
 		hi.AddArg2(v14, v16)
 		v.AddArgs(x0, x1, y0, y1, w0, tt, w1, w2, hi)
+		return true
+	}
+}
+func rewriteValueWasm_OpInt64Hi(v *Value) bool {
+	v_0 := v.Args[0]
+	b := v.Block
+	typ := &b.Func.Config.Types
+	// match: (Int64Hi x)
+	// result: (I64ShrU x (I64Const [32]))
+	for {
+		x := v_0
+		v.reset(OpWasmI64ShrU)
+		v0 := b.NewValue0(v.Pos, OpWasmI64Const, typ.Int64)
+		v0.AuxInt = int64ToAuxInt(32)
+		v.AddArg2(x, v0)
 		return true
 	}
 }

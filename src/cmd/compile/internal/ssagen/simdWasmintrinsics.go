@@ -67,7 +67,7 @@ func initWasmSIMD() {
 	}
 
 	addWasmSIMD := func(pkg, fn string, builder func(s *state, n *ir.CallExpr, args []*ssa.Value) *ssa.Value) {
-		intrinsics.add(sys.ArchWasm, pkg, fn, builder)
+		intrinsics.addForFamilies(pkg, fn, builder, sys.Wasm)
 	}
 
 	addWasmSIMD("simd/archsimd", "Int8x16.Abs", makeSimdOp1(ssa.OpAbsInt8x16))

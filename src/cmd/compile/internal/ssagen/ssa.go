@@ -187,23 +187,12 @@ func InitConfig() {
 	ir.Syms.ZeroVal = typecheck.LookupRuntimeVar("zeroVal")
 
 	if Arch.LinkArch.Family == sys.Wasm {
-		BoundsCheckFunc[ssa.BoundsIndex] = typecheck.LookupRuntimeFunc("goPanicIndex")
-		BoundsCheckFunc[ssa.BoundsIndexU] = typecheck.LookupRuntimeFunc("goPanicIndexU")
-		BoundsCheckFunc[ssa.BoundsSliceAlen] = typecheck.LookupRuntimeFunc("goPanicSliceAlen")
-		BoundsCheckFunc[ssa.BoundsSliceAlenU] = typecheck.LookupRuntimeFunc("goPanicSliceAlenU")
-		BoundsCheckFunc[ssa.BoundsSliceAcap] = typecheck.LookupRuntimeFunc("goPanicSliceAcap")
-		BoundsCheckFunc[ssa.BoundsSliceAcapU] = typecheck.LookupRuntimeFunc("goPanicSliceAcapU")
-		BoundsCheckFunc[ssa.BoundsSliceB] = typecheck.LookupRuntimeFunc("goPanicSliceB")
-		BoundsCheckFunc[ssa.BoundsSliceBU] = typecheck.LookupRuntimeFunc("goPanicSliceBU")
-		BoundsCheckFunc[ssa.BoundsSlice3Alen] = typecheck.LookupRuntimeFunc("goPanicSlice3Alen")
-		BoundsCheckFunc[ssa.BoundsSlice3AlenU] = typecheck.LookupRuntimeFunc("goPanicSlice3AlenU")
-		BoundsCheckFunc[ssa.BoundsSlice3Acap] = typecheck.LookupRuntimeFunc("goPanicSlice3Acap")
-		BoundsCheckFunc[ssa.BoundsSlice3AcapU] = typecheck.LookupRuntimeFunc("goPanicSlice3AcapU")
-		BoundsCheckFunc[ssa.BoundsSlice3B] = typecheck.LookupRuntimeFunc("goPanicSlice3B")
-		BoundsCheckFunc[ssa.BoundsSlice3BU] = typecheck.LookupRuntimeFunc("goPanicSlice3BU")
-		BoundsCheckFunc[ssa.BoundsSlice3C] = typecheck.LookupRuntimeFunc("goPanicSlice3C")
-		BoundsCheckFunc[ssa.BoundsSlice3CU] = typecheck.LookupRuntimeFunc("goPanicSlice3CU")
-		BoundsCheckFunc[ssa.BoundsConvert] = typecheck.LookupRuntimeFunc("goPanicSliceConvert")
+		for _, check := range wasmBoundsChecks {
+			BoundsCheckFunc[check.kind] = typecheck.LookupRuntimeFunc("goPanic" + check.name)
+			if Arch.LinkArch.PtrSize == 4 && check.extended {
+				ExtendCheckFunc[check.kind] = typecheck.LookupRuntimeFunc("goPanicExtend" + check.name)
+			}
+		}
 	}
 
 	// Wasm (all asm funcs with special ABIs)
@@ -7711,18 +7700,26 @@ func (s *state) extendIndex(idx, len *ssa.Value, kind ssa.BoundsKind, bounded bo
 		// truncate 64-bit indexes on 32-bit pointer archs. Test the
 		// high word and branch to out-of-bounds failure if it is not 0.
 		var lo *ssa.Value
+		loType := types.Types[types.TUINT]
 		if idx.Type.IsSigned() {
-			lo = s.newValue1(ssa.OpInt64Lo, types.Types[types.TINT], idx)
-		} else {
-			lo = s.newValue1(ssa.OpInt64Lo, types.Types[types.TUINT], idx)
+			loType = types.Types[types.TINT]
 		}
+		loOp, hiOp := index64To32Ops(s.config.RegSize)
+		lo = s.newValue1(loOp, loType, idx)
 		if bounded || base.Flag.B != 0 {
 			return lo
 		}
 		bNext := s.f.NewBlock(ssa.BlockPlain)
 		bPanic := s.f.NewBlock(ssa.BlockExit)
-		hi := s.newValue1(ssa.OpInt64Hi, types.Types[types.TUINT32], idx)
-		cmp := s.newValue2(ssa.OpEq32, types.Types[types.TBOOL], hi, s.constInt32(types.Types[types.TUINT32], 0))
+		var hi, cmp *ssa.Value
+		if hiOp == ssa.OpRsh64Ux64 {
+			hi64 := s.newValue2(ssa.OpRsh64Ux64, types.Types[types.TUINT64], idx, s.constInt64(types.Types[types.TUINT64], 32))
+			hi = s.newValue1(ssa.OpTrunc64to32, types.Types[types.TUINT32], hi64)
+			cmp = s.newValue2(ssa.OpEq32, types.Types[types.TBOOL], hi, s.constInt32(types.Types[types.TUINT32], 0))
+		} else {
+			hi = s.newValue1(hiOp, types.Types[types.TUINT32], idx)
+			cmp = s.newValue2(ssa.OpEq32, types.Types[types.TBOOL], hi, s.constInt32(types.Types[types.TUINT32], 0))
+		}
 		if !idx.Type.IsSigned() {
 			switch kind {
 			case ssa.BoundsIndex:
@@ -7751,8 +7748,16 @@ func (s *state) extendIndex(idx, len *ssa.Value, kind ssa.BoundsKind, bounded bo
 		b.AddEdgeTo(bPanic)
 
 		s.startBlock(bPanic)
-		mem := s.newValue4I(ssa.OpPanicExtend, types.TypeMem, int64(kind), hi, lo, len, s.mem())
-		s.endBlock().SetControl(mem)
+		if Arch.LinkArch.Family == sys.Wasm {
+			fn := ExtendCheckFunc[kind]
+			if fn == nil {
+				s.Fatalf("missing Wasm extended bounds check for %v", kind)
+			}
+			s.rtcall(fn, false, nil, hi, lo, len)
+		} else {
+			mem := s.newValue4I(ssa.OpPanicExtend, types.TypeMem, int64(kind), hi, lo, len, s.mem())
+			s.endBlock().SetControl(mem)
+		}
 		s.startBlock(bNext)
 
 		return lo
@@ -7792,6 +7797,13 @@ func (s *state) extendIndex(idx, len *ssa.Value, kind ssa.BoundsKind, bounded bo
 		}
 	}
 	return s.newValue1(op, types.Types[types.TINT], idx)
+}
+
+func index64To32Ops(regSize int64) (lo, hi ssa.Op) {
+	if regSize == 8 {
+		return ssa.OpTrunc64to32, ssa.OpRsh64Ux64
+	}
+	return ssa.OpInt64Lo, ssa.OpInt64Hi
 }
 
 // CheckLoweredPhi checks that regalloc and stackalloc correctly handled phi values.
@@ -8144,4 +8156,31 @@ func isStructNotSIMD(t *types.Type) bool {
 	return t.IsStruct() && !t.IsSIMD()
 }
 
-var BoundsCheckFunc [ssa.BoundsKindCount]*obj.LSym
+var (
+	BoundsCheckFunc [ssa.BoundsKindCount]*obj.LSym
+	ExtendCheckFunc [ssa.BoundsKindCount]*obj.LSym
+)
+
+var wasmBoundsChecks = [...]struct {
+	kind     ssa.BoundsKind
+	name     string
+	extended bool
+}{
+	{ssa.BoundsIndex, "Index", true},
+	{ssa.BoundsIndexU, "IndexU", true},
+	{ssa.BoundsSliceAlen, "SliceAlen", true},
+	{ssa.BoundsSliceAlenU, "SliceAlenU", true},
+	{ssa.BoundsSliceAcap, "SliceAcap", true},
+	{ssa.BoundsSliceAcapU, "SliceAcapU", true},
+	{ssa.BoundsSliceB, "SliceB", true},
+	{ssa.BoundsSliceBU, "SliceBU", true},
+	{ssa.BoundsSlice3Alen, "Slice3Alen", true},
+	{ssa.BoundsSlice3AlenU, "Slice3AlenU", true},
+	{ssa.BoundsSlice3Acap, "Slice3Acap", true},
+	{ssa.BoundsSlice3AcapU, "Slice3AcapU", true},
+	{ssa.BoundsSlice3B, "Slice3B", true},
+	{ssa.BoundsSlice3BU, "Slice3BU", true},
+	{ssa.BoundsSlice3C, "Slice3C", true},
+	{ssa.BoundsSlice3CU, "Slice3CU", true},
+	{ssa.BoundsConvert, "SliceConvert", false},
+}

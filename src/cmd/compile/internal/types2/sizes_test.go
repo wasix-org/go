@@ -10,6 +10,7 @@ import (
 	"cmd/compile/internal/syntax"
 	"cmd/compile/internal/types2"
 	"internal/testenv"
+	"slices"
 	"testing"
 )
 
@@ -50,6 +51,37 @@ type S struct {
 	sizes = types2.StdSizes{WordSize: 8, MaxAlign: 8}
 	if got := sizes.Sizeof(ts); got != 40 {
 		t.Errorf("Sizeof(%v) with WordSize 8 = %d want 40", ts, got)
+	}
+}
+
+func TestWasm32Sizes(t *testing.T) {
+	sizes := types2.SizesFor("gc", "wasm32")
+	if sizes == nil {
+		t.Fatal("SizesFor(gc, wasm32) = nil")
+	}
+	for name, typ := range map[string]types2.Type{
+		"int":     types2.Typ[types2.Int],
+		"uintptr": types2.Typ[types2.Uintptr],
+		"pointer": types2.NewPointer(types2.Typ[types2.Byte]),
+	} {
+		if got := sizes.Sizeof(typ); got != 4 {
+			t.Errorf("Sizeof(%s) = %d, want 4", name, got)
+		}
+	}
+	if got := sizes.Alignof(types2.Typ[types2.Int64]); got != 8 {
+		t.Errorf("Alignof(int64) = %d, want 8", got)
+	}
+	fields := []*types2.Var{
+		types2.NewVar(syntax.Pos{}, nil, "b", types2.Typ[types2.Byte]),
+		types2.NewVar(syntax.Pos{}, nil, "p", types2.NewPointer(types2.Typ[types2.Byte])),
+		types2.NewVar(syntax.Pos{}, nil, "i", types2.Typ[types2.Int]),
+		types2.NewVar(syntax.Pos{}, nil, "x", types2.Typ[types2.Int64]),
+	}
+	if got, want := sizes.Offsetsof(fields), []int64{0, 4, 8, 16}; !slices.Equal(got, want) {
+		t.Errorf("Offsetsof(wasm32 struct) = %v, want %v", got, want)
+	}
+	if got := sizes.Sizeof(types2.NewStruct(fields, nil)); got != 24 {
+		t.Errorf("Sizeof(wasm32 struct) = %d, want 24", got)
 	}
 }
 

@@ -14,6 +14,7 @@ import (
 	"cmd/compile/internal/types"
 	"cmd/internal/obj"
 	"cmd/internal/obj/wasm"
+	"cmd/internal/sys"
 )
 
 /*
@@ -47,14 +48,17 @@ import (
    in the function where it might be suspended. Typically these places
    are call sites.
 
-   Sometimes we encode the function ID and block ID separately. When
-   recorded together as a single integer, we use the value F<<16+B.
+	The stock wasm target records the function ID and block ID together as
+	F<<16+B. The wasm32 target instead records a dense 32-bit synthetic PC.
+	The linker's runtime.wasmResumeTable maps that PC to a block ID and a
+	function-table slot, so neither field is truncated to 16 bits.
 
-   Threads:
+   Goroutine switching:
 
-   Wasm doesn't (yet) have threads. We have to simulate threads by
-   keeping goroutine stacks in linear memory and unwinding
-   the Wasm stack each time we want to switch goroutines.
+   Goroutine stacks live in linear memory. Switching goroutines unwinds
+   the Wasm stack and later reconstructs it from continuation addresses.
+   On a threaded host, each pthread runs in a separate Wasm instance with
+   private mutable globals and shares linear memory with the other instances.
 
    To support unwinding a stack, each function call returns on the Wasm
    stack a boolean that tells the function whether it should return
@@ -64,10 +68,9 @@ import (
 
    Stack pointer:
 
-   There is a single global stack pointer which records the stack pointer
-   used by the currently active goroutine. This is just an address in
-   linear memory where the Go runtime is maintaining the stack for that
-   goroutine.
+   Each Wasm instance has a global stack pointer which records the stack
+   pointer used by its currently active goroutine. This is an address in
+   shared linear memory where the Go runtime maintains that goroutine's stack.
 
    Functions cache the global stack pointer in a local variable for
    faster access, but any changes must be spilled to the global variable
@@ -114,10 +117,10 @@ import (
     - return
     - note that the return address and stack frame are left on the Go stack
 
-   The main loop that executes goroutines is wasm_pc_f_loop, in
-   runtime/rt0_js_wasm.s. It grabs the saved return address from
-   the top of the Go stack (actually SP-8?), splits it up into F
-   and B parts, then calls F with its Wasm argument set to B.
+	The main loop that executes goroutines is wasm_pc_f_loop in runtime
+	assembly. It grabs the saved resume address from SP-8. Stock wasm splits
+	it into F and B; wasm32 looks up the function-table slot and block in
+	runtime.wasmResumeTable. It then calls the function with B as its argument.
 
    Note that when resuming a goroutine, only the most recent function
    invocation of that goroutine appears on the Wasm stack. When that
@@ -130,9 +133,22 @@ import (
 */
 
 func Init(arch *ssagen.ArchInfo) {
-	arch.LinkArch = &wasm.Linkwasm
+	initArch(arch, &wasm.Linkwasm)
+}
+
+func InitWasm32(arch *ssagen.ArchInfo) {
+	linkArch := wasm.LinkArchFor(sys.ArchWasm32)
+	initArch(arch, &linkArch)
+}
+
+func initArch(arch *ssagen.ArchInfo, linkArch *obj.LinkArch) {
+	arch.LinkArch = linkArch
 	arch.REGSP = wasm.REG_SP
-	arch.MAXWIDTH = 1 << 50
+	if linkArch.PtrSize == 4 {
+		arch.MAXWIDTH = (1 << 31) - 1
+	} else {
+		arch.MAXWIDTH = 1 << 50
+	}
 
 	arch.ZeroRange = zeroRange
 	arch.Ginsnop = ginsnop
@@ -146,14 +162,20 @@ func zeroRange(pp *objw.Progs, p *obj.Prog, off, cnt int64, state *uint32) *obj.
 	if cnt == 0 {
 		return p
 	}
-	if cnt%8 != 0 {
-		base.Fatalf("zerorange count not a multiple of widthptr %d", cnt)
+	if cnt%int64(types.PtrSize) != 0 {
+		base.Fatalf("zerorange count %d is not a multiple of pointer size %d", cnt, types.PtrSize)
 	}
 
-	for i := int64(0); i < cnt; i += 8 {
+	i := int64(0)
+	for ; i+8 <= cnt; i += 8 {
 		p = pp.Append(p, wasm.AGet, obj.TYPE_REG, wasm.REG_SP, 0, 0, 0, 0)
 		p = pp.Append(p, wasm.AI64Const, obj.TYPE_CONST, 0, 0, 0, 0, 0)
 		p = pp.Append(p, wasm.AI64Store, 0, 0, 0, obj.TYPE_CONST, 0, off+i)
+	}
+	if i != cnt {
+		p = pp.Append(p, wasm.AGet, obj.TYPE_REG, wasm.REG_SP, 0, 0, 0, 0)
+		p = pp.Append(p, wasm.AI32Const, obj.TYPE_CONST, 0, 0, 0, 0, 0)
+		p = pp.Append(p, wasm.AI32Store, 0, 0, 0, obj.TYPE_CONST, 0, off+i)
 	}
 
 	return p
@@ -330,11 +352,11 @@ func ssaGenValueOnStack(s *ssagen.State, v *ssa.Value, extend bool) {
 
 	case ssa.OpWasmLoweredGetCallerPC:
 		p := s.Prog(wasm.AI64Load)
-		// Caller PC is stored 8 bytes below first parameter.
+		// Caller PC is stored one continuation slot below the first parameter.
 		p.From = obj.Addr{
 			Type:   obj.TYPE_MEM,
 			Name:   obj.NAME_PARAM,
-			Offset: -8,
+			Offset: -wasm.ResumeAddressSize,
 		}
 
 	case ssa.OpWasmLoweredGetCallerSP:

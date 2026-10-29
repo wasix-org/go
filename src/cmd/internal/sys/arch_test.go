@@ -22,3 +22,18 @@ func TestArchInFamily(t *testing.T) {
 		t.Errorf("Got ArchPPC64LE.InFamily(AMD64, PPC64) = %v, want %v", got, want)
 	}
 }
+
+func TestArchWasm32(t *testing.T) {
+	if !ArchWasm32.InFamily(Wasm) {
+		t.Fatal("ArchWasm32 is not in the Wasm family")
+	}
+	if got, want := ArchWasm32.PtrSize, 4; got != want {
+		t.Errorf("ArchWasm32.PtrSize = %d, want %d", got, want)
+	}
+	if got, want := ArchWasm32.RegSize, 8; got != want {
+		t.Errorf("ArchWasm32.RegSize = %d, want %d", got, want)
+	}
+	if ArchWasm32 == ArchWasm {
+		t.Fatal("ArchWasm32 aliases ArchWasm")
+	}
+}

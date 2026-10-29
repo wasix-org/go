@@ -82,6 +82,9 @@ func defaultCCFunc(name string, defaultcc map[string]string) string {
 		fmt.Fprintf(&buf, "\tcase %s:\n\t\treturn %s\n", quote(k), quote(defaultcc[k]))
 	}
 	fmt.Fprintf(&buf, "\t}\n")
+	fmt.Fprintf(&buf, "\tif goos == `wasix` && goarch == `wasm32` {\n")
+	fmt.Fprintf(&buf, "\t\treturn `wasixcc`\n")
+	fmt.Fprintf(&buf, "\t}\n")
 	if cc := defaultcc[""]; cc != "" {
 		fmt.Fprintf(&buf, "\treturn %s\n", quote(cc))
 	} else {

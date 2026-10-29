@@ -28,6 +28,7 @@ import (
 	"cmd/internal/obj"
 	"cmd/internal/objabi"
 	"cmd/internal/src"
+	"cmd/internal/sys"
 )
 
 // This file implements cmd/compile backend's reader for the Unified
@@ -1219,7 +1220,7 @@ func (r *reader) funcExt(name *ir.Name, method *types.Sym) {
 	fn.Pragma = r.pragmaFlag()
 	r.linkname(name)
 
-	if buildcfg.GOARCH == "wasm" {
+	if buildcfg.IsWasmArch() {
 		importmod := r.String()
 		importname := r.String()
 		exportname := r.String()
@@ -4226,7 +4227,7 @@ func addTailCall(pos src.XPos, fn *ir.Func, recv ir.Node, method *types.Field) {
 
 	if recv.Type() != nil && recv.Type().IsPtr() && method.Type.Recv().Type.IsPtr() &&
 		method.Embedded != 0 &&
-		(types.IsInterfaceMethod(method.Type) && base.Ctxt.Arch.Name != "wasm" ||
+		(types.IsInterfaceMethod(method.Type) && base.Ctxt.Arch.Family != sys.Wasm ||
 			!types.IsInterfaceMethod(method.Type) && !unifiedHaveInlineBody(ir.MethodExprName(dot).Func)) &&
 		// TODO: implement wasm indirect tail calls
 		// TODO: do we need the ppc64le/dynlink restriction for interface tail calls?

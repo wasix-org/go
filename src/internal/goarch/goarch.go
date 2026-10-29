@@ -37,6 +37,9 @@ const PtrSize = 4 << (^uintptr(0) >> 63)
 // PtrBits is bit width of a pointer.
 const PtrBits = PtrSize * 8
 
+// StackPCSize is the size of a return PC stored on the Go stack.
+const StackPCSize = PtrSize + 4*IsWasm32
+
 // ArchFamily is the architecture family (AMD64, ARM, ...)
 const ArchFamily ArchFamilyType = _ArchFamily
 
@@ -50,8 +53,8 @@ const DefaultPhysPageSize = _DefaultPhysPageSize
 // The various PC tables record PC deltas pre-divided by PCQuantum.
 const PCQuantum = _PCQuantum
 
-// Int64Align is the required alignment for a 64-bit integer (4 on 32-bit systems, 8 on 64-bit).
-const Int64Align = PtrSize
+// Int64Align is the required alignment for a 64-bit integer.
+const Int64Align = PtrSize + 4*IsWasm32
 
 // MinFrameSize is the size of the system-reserved words at the bottom
 // of a frame (just above the architectural stack pointer).

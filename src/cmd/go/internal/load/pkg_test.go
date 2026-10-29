@@ -57,6 +57,15 @@ func TestPkgDefaultExecName(t *testing.T) {
 	}
 }
 
+func TestExternalLinkingNeedsRuntimeCgo(t *testing.T) {
+	if externalLinkingNeedsRuntimeCgo("wasix", "wasm32") {
+		t.Fatal("wasix/wasm32 external linking must use the runtime libc boundary")
+	}
+	if !externalLinkingNeedsRuntimeCgo("linux", "amd64") {
+		t.Fatal("linux/amd64 external linking must retain runtime/cgo")
+	}
+}
+
 func TestIsVersionElement(t *testing.T) {
 	t.Parallel()
 	for _, tt := range []struct {

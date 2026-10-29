@@ -363,7 +363,7 @@ func CreateWasmImportWrapper(fn *ir.Func) bool {
 	if fn.WasmImport == nil {
 		return false
 	}
-	if buildcfg.GOARCH != "wasm" {
+	if !buildcfg.IsWasmArch() {
 		base.FatalfAt(fn.Pos(), "CreateWasmImportWrapper call not supported on %s: func was %v", buildcfg.GOARCH, fn)
 	}
 
@@ -386,7 +386,7 @@ func GenWasmExportWrapper(wrapped *ir.Func) {
 	if wrapped.WasmExport == nil {
 		return
 	}
-	if buildcfg.GOARCH != "wasm" {
+	if !buildcfg.IsWasmArch() {
 		base.FatalfAt(wrapped.Pos(), "GenWasmExportWrapper call not supported on %s: func was %v", buildcfg.GOARCH, wrapped)
 	}
 
@@ -442,6 +442,12 @@ func paramsToWasmFields(f *ir.Func, pragma string, result *abi.ABIParamResultInf
 			switch t.Kind() {
 			case types.TINT32, types.TUINT32:
 				wt = obj.WasmI32
+			case types.TINT, types.TUINT:
+				if buildcfg.GOARCH == "wasm32" {
+					wt = obj.WasmI32
+					break
+				}
+				fallthrough
 			case types.TINT64, types.TUINT64:
 				wt = obj.WasmI64
 			case types.TFLOAT32:
@@ -487,6 +493,12 @@ func resultsToWasmFields(f *ir.Func, pragma string, result *abi.ABIParamResultIn
 			switch t.Kind() {
 			case types.TINT32, types.TUINT32:
 				wfs[i].Type = obj.WasmI32
+			case types.TINT, types.TUINT:
+				if buildcfg.GOARCH == "wasm32" {
+					wfs[i].Type = obj.WasmI32
+					break
+				}
+				fallthrough
 			case types.TINT64, types.TUINT64:
 				wfs[i].Type = obj.WasmI64
 			case types.TFLOAT32:
@@ -516,13 +528,25 @@ func resultsToWasmFields(f *ir.Func, pragma string, result *abi.ABIParamResultIn
 // (as a pointer's element type, a field of it, etc.) between the Go wasm
 // module and the host.
 func wasmElemTypeAllowed(t *types.Type) bool {
+	return wasmElemTypeAllowedRec(t, make(map[*types.Type]bool))
+}
+
+func wasmElemTypeAllowedRec(t *types.Type, seen map[*types.Type]bool) bool {
+	if seen[t] {
+		return true
+	}
+	seen[t] = true
 	switch t.Kind() {
 	case types.TINT8, types.TUINT8, types.TINT16, types.TUINT16,
 		types.TINT32, types.TUINT32, types.TINT64, types.TUINT64,
 		types.TFLOAT32, types.TFLOAT64, types.TBOOL:
 		return true
+	case types.TINT, types.TUINT, types.TUINTPTR, types.TUNSAFEPTR:
+		return buildcfg.GOARCH == "wasm32"
+	case types.TPTR:
+		return buildcfg.GOARCH == "wasm32" && wasmElemTypeAllowedRec(t.Elem(), seen)
 	case types.TARRAY:
-		return wasmElemTypeAllowed(t.Elem())
+		return wasmElemTypeAllowedRec(t.Elem(), seen)
 	case types.TSTRUCT:
 		if len(t.Fields()) == 0 {
 			return true
@@ -534,15 +558,13 @@ func wasmElemTypeAllowed(t *types.Type) bool {
 				seenHostLayout = true
 				continue
 			}
-			if !wasmElemTypeAllowed(f.Type) {
+			if !wasmElemTypeAllowedRec(f.Type, seen) {
 				return false
 			}
 		}
 		return seenHostLayout
 	}
-	// Pointer, and all pointerful types are not allowed, as pointers have
-	// different width on the Go side and the host side. (It will be allowed
-	// on GOARCH=wasm32.)
+	// Remaining pointerful or dynamically sized types have no supported host layout.
 	return false
 }
 
@@ -579,6 +601,15 @@ func setupWasmImport(f *ir.Func) {
 		abiInfo := abiConfig.ABIAnalyzeFuncType(f.Type())
 		wi.Params = paramsToWasmFields(f, "go:wasmimport", abiInfo, abiInfo.InParams())
 		wi.Results = resultsToWasmFields(f, "go:wasmimport", abiInfo, abiInfo.OutParams())
+		if wi.Module == wasm.LibcModule {
+			if buildcfg.GOARCH != "wasm32" {
+				base.ErrorfAt(f.Pos(), 0, "go:wasmimport libc requires GOARCH=wasm32")
+			} else if f.Type().NumParams() == 0 || f.Type().Param(0).Type.Kind() != types.TPTR || f.Type().Param(0).Type.Elem().Kind() != types.TUINTPTR {
+				base.ErrorfAt(f.Pos(), 0, "go:wasmimport libc requires *uintptr as its first parameter")
+			} else if len(wi.Params) != 0 {
+				wi.Params[0].Type = obj.WasmGoStackPointer
+			}
+		}
 	}
 	f.LSym.Func().WasmImport = &wi
 }

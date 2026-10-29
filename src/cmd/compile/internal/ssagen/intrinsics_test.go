@@ -1380,7 +1380,11 @@ func TestIntrinsics(t *testing.T) {
 		gotIntrinsics[testIntrinsicKey{ik.arch.Name, ik.pkg, ik.fn}] = struct{}{}
 	}
 	for ik, _ := range gotIntrinsics {
-		if _, found := wantIntrinsics[ik]; !found && (ik.pkg != "simd/archsimd" || *simd) {
+		wantKey := ik
+		if wantKey.archName == "wasm32" {
+			wantKey.archName = "wasm"
+		}
+		if _, found := wantIntrinsics[wantKey]; !found && (ik.pkg != "simd/archsimd" || *simd) {
 			t.Errorf("Got unwanted intrinsic %v %v.%v", ik.archName, ik.pkg, ik.fn)
 		}
 	}
@@ -1388,6 +1392,19 @@ func TestIntrinsics(t *testing.T) {
 	for ik, _ := range wantIntrinsics {
 		if _, found := gotIntrinsics[ik]; !found && (ik.pkg != "simd/archsimd" || *simd) {
 			t.Errorf("Want missing intrinsic %v %v.%v", ik.archName, ik.pkg, ik.fn)
+		}
+		if ik.archName == "wasm" {
+			// These aliases operate on uint and therefore belong only to the
+			// 64-bit pointer wasm architecture.
+			switch ik.pkg + "." + ik.fn {
+			case "math/bits.RotateLeft", "math/bits.OnesCount", "math/bits.Mul", "math/big.mulWW":
+				continue
+			}
+			wasm32 := ik
+			wasm32.archName = "wasm32"
+			if _, found := gotIntrinsics[wasm32]; !found && (ik.pkg != "simd/archsimd" || *simd) {
+				t.Errorf("Want missing intrinsic %v %v.%v", wasm32.archName, wasm32.pkg, wasm32.fn)
+			}
 		}
 	}
 }

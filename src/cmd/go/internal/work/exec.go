@@ -2475,7 +2475,7 @@ func (b *Builder) compilerCmd(compiler []string, incdir, workdir string) []strin
 
 	// Definitely want -fPIC but on Windows gcc complains
 	// "-fPIC ignored for target (all code is position independent)"
-	if cfg.Goos != "windows" {
+	if cfg.Goos != "windows" && cfg.Goos != "wasix" {
 		a = append(a, "-fPIC")
 	}
 	a = append(a, b.gccArchArgs()...)
@@ -3265,6 +3265,10 @@ func flagsNotCompatibleWithInternalLinking(sourceList []string, flagListList [][
 // dynOutGo, if not empty, is a new Go file to build as part of the package.
 // dynOutObj, if not empty, is a new file to add to the generated archive.
 func (b *Builder) dynimport(a *Action, objdir, importGo, cgoExe string, cflags, cgoLDFLAGS, outObj []string) (dynOutGo, dynOutObj string, err error) {
+	if cfg.Goos == "wasix" {
+		return "", "", nil
+	}
+
 	p := a.Package
 	sh := b.Shell(a)
 

@@ -1796,7 +1796,7 @@ const SimdBridgePkg = "simd/internal/bridge"
 // This is used for both build and test (and perhaps in other contexts to
 // be discovered later).
 func hasSimd(imports []string) (hasSimd bool) {
-	if cfg.BuildContext.GOARCH == "wasm" || cfg.BuildContext.GOARCH == "amd64" || cfg.BuildContext.GOARCH == "arm64" {
+	if cfg.BuildContext.GOARCH == "wasm" || cfg.BuildContext.GOARCH == "wasm32" || cfg.BuildContext.GOARCH == "amd64" || cfg.BuildContext.GOARCH == "arm64" {
 		for _, imp := range imports {
 			if imp == "simd" {
 				hasSimd = true
@@ -2687,10 +2687,12 @@ func LinkerDeps(s *modload.Loader, p *Package) ([]string, error) {
 
 	// External linking mode forces an import of runtime/cgo.
 	if what := externalLinkingReason(s, p); what != "" && cfg.BuildContext.Compiler != "gccgo" {
-		if !cfg.BuildContext.CgoEnabled {
-			return nil, fmt.Errorf("%s requires external (cgo) linking, but cgo is not enabled", what)
+		if externalLinkingNeedsRuntimeCgo(cfg.Goos, cfg.Goarch) {
+			if !cfg.BuildContext.CgoEnabled {
+				return nil, fmt.Errorf("%s requires external (cgo) linking, but cgo is not enabled", what)
+			}
+			deps = append(deps, "runtime/cgo")
 		}
-		deps = append(deps, "runtime/cgo")
 	}
 	// On ARM with GOARM=5, it forces an import of math, for soft floating point.
 	if cfg.Goarch == "arm" {
@@ -2714,6 +2716,10 @@ func LinkerDeps(s *modload.Loader, p *Package) ([]string, error) {
 	}
 
 	return deps, nil
+}
+
+func externalLinkingNeedsRuntimeCgo(goos, goarch string) bool {
+	return goos != "wasix" || goarch != "wasm32"
 }
 
 // externalLinkingReason reports the reason external linking is required

@@ -2195,8 +2195,9 @@
 //   - For GOARCH=riscv64,
 //     GORISCV64=rva20u64, rva22u64 and rva23u64 correspond to the riscv64.rva20u64,
 //     riscv64.rva22u64 and riscv64.rva23u64 build tags.
-//   - For GOARCH=wasm, GOWASM=satconv and signext
-//     correspond to the wasm.satconv and wasm.signext feature build tags.
+//   - For GOARCH=wasm or wasm32, GOWASM=satconv and signext
+//     correspond to wasm.satconv and wasm.signext, or to
+//     wasm32.satconv and wasm32.signext, respectively.
 //
 // For GOARCH=amd64, arm, ppc64, ppc64le, and riscv64, a particular feature level
 // sets the feature build tags for all previous levels as well.
@@ -2584,7 +2585,7 @@
 //		See https://github.com/riscv/riscv-profiles/blob/main/src/profiles.adoc
 //		and https://github.com/riscv/riscv-profiles/blob/main/src/rva23-profile.adoc
 //	GOWASM
-//		For GOARCH=wasm, comma-separated list of experimental WebAssembly features to use.
+//		For GOARCH=wasm or wasm32, comma-separated list of experimental WebAssembly features to use.
 //		Valid values are satconv, signext.
 //
 // Environment variables for use with code coverage:
