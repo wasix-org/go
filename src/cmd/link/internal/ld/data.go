@@ -496,8 +496,8 @@ func (st *relocSymState) relocsym(s loader.Sym, P []byte) {
 			// to the start of the first text section, even if there are multiple.
 			if sect.Name == ".text" {
 				o = ldr.SymValue(rs) - int64(Segtext.Sections[0].Vaddr) + r.Add()
-				if target.IsWasm() {
-					// On Wasm, textoff (e.g. in the method table) is just the function index,
+				if target.usesWasmFunctionIndexPC() {
+					// On the 64-bit Wasm ABI, textoff (e.g. in the method table) is just the function index,
 					// whereas the "PC" (rs's Value) is function index << 16 + block index (see
 					// ../wasm/asm.go:assignAddress).
 					if o&(1<<16-1) != 0 {

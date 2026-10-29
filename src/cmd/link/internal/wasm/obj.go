@@ -10,6 +10,11 @@ import (
 )
 
 func Init() (*sys.Arch, ld.Arch) {
+	return InitFor(sys.ArchWasm)
+}
+
+// InitFor returns the wasm linker implementation for arch.
+func InitFor(arch *sys.Arch) (*sys.Arch, ld.Arch) {
 	theArch := ld.Arch{
 		Funcalign: 16,
 		Maxalign:  32,
@@ -22,7 +27,7 @@ func Init() (*sys.Arch, ld.Arch) {
 		Gentext:       gentext,
 	}
 
-	return sys.ArchWasm, theArch
+	return arch, theArch
 }
 
 func archinit(ctxt *ld.Link) {

@@ -488,6 +488,8 @@ func (ctxt *Link) extld() []string {
 		// This only matters when link tool is called directly without explicit -extld,
 		// go tool already passes the correct linker in other cases.
 		switch buildcfg.GOOS {
+		case "wasix":
+			flagExtld = []string{"wasixcc"}
 		case "darwin", "freebsd", "openbsd":
 			flagExtld = []string{"clang"}
 		default:
@@ -584,7 +586,7 @@ func (ctxt *Link) loadlib() {
 	// We now have enough information to determine the link mode.
 	determineLinkMode(ctxt)
 
-	if ctxt.LinkMode == LinkExternal && !iscgo && !(buildcfg.GOOS == "darwin" && ctxt.BuildMode != BuildModePlugin && ctxt.Arch.Family == sys.AMD64) {
+	if ctxt.LinkMode == LinkExternal && !iscgo && externalLinkingNeedsRuntimeCgo(buildcfg.GOOS, buildcfg.GOARCH) && !(buildcfg.GOOS == "darwin" && ctxt.BuildMode != BuildModePlugin && ctxt.Arch.Family == sys.AMD64) {
 		// This indicates a user requested -linkmode=external.
 		// The startup code uses an import of runtime/cgo to decide
 		// whether to initialize the TLS.  So give it one. This could
@@ -692,6 +694,10 @@ func (ctxt *Link) loadlib() {
 	ctxt.Loaded = true
 
 	strictDupMsgCount = ctxt.loader.NStrictDupMsgs()
+}
+
+func externalLinkingNeedsRuntimeCgo(goos, goarch string) bool {
+	return goos != "wasix" || goarch != "wasm32"
 }
 
 // loadWindowsHostArchives loads in host archives and objects when
@@ -1437,6 +1443,10 @@ func (ctxt *Link) hostlink() {
 		return
 	}
 	if ctxt.BuildMode == BuildModeCArchive {
+		return
+	}
+	if ctxt.HeadType == objabi.Hwasix {
+		ctxt.hostlinkWasix()
 		return
 	}
 

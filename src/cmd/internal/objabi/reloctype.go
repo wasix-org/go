@@ -438,6 +438,15 @@ const (
 	R_DWTXTADDR_U3
 	R_DWTXTADDR_U4
 
+	// R_WASMGLOBAL marks an object-local WebAssembly global index. Its addend
+	// identifies the Go register global and its size is zero so internal links
+	// leave the already encoded index untouched.
+	R_WASMGLOBAL
+
+	// R_WASMTYPE marks an object-local WebAssembly function type index. Its
+	// addend identifies the type used by a call_indirect instruction.
+	R_WASMTYPE
+
 	// R_WEAK marks the relocation as a weak reference.
 	// A weak relocation does not make the symbol it refers to reachable,
 	// and is only honored by the linker if the symbol is in some other way

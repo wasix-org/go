@@ -161,7 +161,7 @@ func setCgoAttr(ctxt *Link, file string, pkg string, directives [][]string, host
 			continue
 
 		case "cgo_import_static":
-			if len(f) != 2 {
+			if len(f) != 2 && (len(f) != 3 || f[2] != "func") {
 				break
 			}
 			local := f[1]
@@ -171,6 +171,16 @@ func setCgoAttr(ctxt *Link, file string, pkg string, directives [][]string, host
 			su.SetType(sym.SHOSTOBJ)
 			su.SetSize(0)
 			hostObjSyms[s] = struct{}{}
+			if ctxt.wasmCgoImports == nil {
+				ctxt.wasmCgoImports = make(map[loader.Sym]bool)
+			}
+			ctxt.wasmCgoImports[s] = true
+			if len(f) == 3 {
+				if ctxt.wasmCgoFunctionImports == nil {
+					ctxt.wasmCgoFunctionImports = make(map[loader.Sym]bool)
+				}
+				ctxt.wasmCgoFunctionImports[s] = true
+			}
 			continue
 
 		case "cgo_export_static", "cgo_export_dynamic":

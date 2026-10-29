@@ -25,6 +25,7 @@ var Register = map[string]int16{
 	"RET2":  REG_RET2,
 	"RET3":  REG_RET3,
 	"PAUSE": REG_PAUSE,
+	"CSP":   REG_CSP,
 
 	"R0":  REG_R0,
 	"R1":  REG_R1,
@@ -114,31 +115,50 @@ func rconv(r int) string {
 }
 
 var unaryDst = map[obj.As]bool{
-	ASet:          true,
-	ATee:          true,
-	ACall:         true,
-	ACallIndirect: true,
-	ABr:           true,
-	ABrIf:         true,
-	ABrTable:      true,
-	AI32Store:     true,
-	AI64Store:     true,
-	AF32Store:     true,
-	AF64Store:     true,
-	AI32Store8:    true,
-	AI32Store16:   true,
-	AI64Store8:    true,
-	AI64Store16:   true,
-	AI64Store32:   true,
-	ACALLNORESUME: true,
+	ASet:                 true,
+	ATee:                 true,
+	ACall:                true,
+	ACallIndirect:        true,
+	ABr:                  true,
+	ABrIf:                true,
+	ABrTable:             true,
+	AI32Store:            true,
+	AI64Store:            true,
+	AF32Store:            true,
+	AF64Store:            true,
+	AI32Store8:           true,
+	AI32Store16:          true,
+	AI64Store8:           true,
+	AI64Store16:          true,
+	AI64Store32:          true,
+	AI32AtomicStore:      true,
+	AI64AtomicStore:      true,
+	AI32AtomicStore8:     true,
+	AI32AtomicRmwAdd:     true,
+	AI64AtomicRmwAdd:     true,
+	AI32AtomicRmwXchg:    true,
+	AI64AtomicRmwXchg:    true,
+	AI32AtomicRmw8XchgU:  true,
+	AI32AtomicRmwAnd:     true,
+	AI32AtomicRmw8AndU:   true,
+	AI32AtomicRmwOr:      true,
+	AI32AtomicRmw8OrU:    true,
+	AI32AtomicRmwCmpxchg: true,
+	AI64AtomicRmwCmpxchg: true,
+	ACALLNORESUME:        true,
 }
 
-var Linkwasm = obj.LinkArch{
-	Arch:       sys.ArchWasm,
-	Init:       instinit,
-	Preprocess: preprocess,
-	Assemble:   assemble,
-	UnaryDst:   unaryDst,
+var Linkwasm = LinkArchFor(sys.ArchWasm)
+
+// LinkArchFor returns the wasm object backend configured for arch.
+func LinkArchFor(arch *sys.Arch) obj.LinkArch {
+	return obj.LinkArch{
+		Arch:       arch,
+		Init:       instinit,
+		Preprocess: preprocess,
+		Assemble:   assemble,
+		UnaryDst:   unaryDst,
+	}
 }
 
 var (
@@ -146,6 +166,7 @@ var (
 	morestackNoCtxt       *obj.LSym
 	sigpanic              *obj.LSym
 	wasm_pc_f_loop_export *obj.LSym
+	wasmResumeTable       *obj.LSym
 	runtimeNotInitialized *obj.LSym
 )
 
@@ -167,6 +188,7 @@ func instinit(ctxt *obj.Link) {
 	morestackNoCtxt = ctxt.Lookup("runtime.morestack_noctxt")
 	sigpanic = ctxt.LookupABI("runtime.sigpanic", obj.ABIInternal)
 	wasm_pc_f_loop_export = ctxt.Lookup("wasm_pc_f_loop_export")
+	wasmResumeTable = ctxt.Lookup("runtime.wasmResumeTable")
 	runtimeNotInitialized = ctxt.Lookup("runtime.notInitialized")
 }
 
@@ -210,7 +232,7 @@ func preprocess(ctxt *obj.Link, s *obj.LSym, newprog obj.ProgAlloc) {
 	// generate the code to translate from our internal Go-stack
 	// based call convention to the native webassembly call convention.
 	if s.Func().WasmImport != nil {
-		genWasmImportWrapper(s, appendp)
+		genWasmImportWrapper(ctxt, s, appendp)
 
 		// It should be 0 already, but we'll set it to 0 anyway just to be sure
 		// that the code below which adds frame expansion code to the function body
@@ -218,7 +240,7 @@ func preprocess(ctxt *obj.Link, s *obj.LSym, newprog obj.ProgAlloc) {
 		// body is just the code to translate and call the imported function.
 		framesize = 0
 	} else if s.Func().WasmExport != nil {
-		genWasmExportWrapper(s, appendp)
+		genWasmExportWrapper(ctxt, s, appendp)
 	}
 
 	if framesize > 0 && s.Func().WasmExport == nil { // genWasmExportWrapper has its own prologue generation
@@ -336,7 +358,7 @@ func preprocess(ctxt *obj.Link, s *obj.LSym, newprog obj.ProgAlloc) {
 	}
 	tableIdxs = append(tableIdxs, uint64(numResumePoints))
 	s.Size = pc + 1
-	if pc >= 1<<16 {
+	if ctxt.Arch.Name == "wasm" && pc >= 1<<16 {
 		ctxt.Diag("function too big: %s exceeds 65536 blocks", s)
 	}
 
@@ -432,19 +454,7 @@ func preprocess(ctxt *obj.Link, s *obj.LSym, newprog obj.ProgAlloc) {
 
 			case obj.TYPE_NONE:
 				// (target PC is on stack)
-				p = appendp(p, AI64Const, constAddr(16)) // only needs PC_F bits (16-63), PC_B bits (0-15) are zero
-				p = appendp(p, AI64ShrU)
-				p = appendp(p, AI32WrapI64)
-
-				// Set PC_B parameter to function entry.
-				// We need to push this before pushing the target PC_F,
-				// so temporarily pop PC_F, using our REG_PC_B as a
-				// scratch register, and push it back after pushing 0.
-				p = appendp(p, ASet, regAddr(REG_PC_B))
-				p = appendp(p, AI32Const, constAddr(0))
-				p = appendp(p, AGet, regAddr(REG_PC_B))
-
-				p = appendp(p, ACallIndirect)
+				p = appendIndirectCall(ctxt.Arch.Arch, p, appendp)
 
 			default:
 				panic("bad target for JMP")
@@ -461,9 +471,9 @@ func preprocess(ctxt *obj.Link, s *obj.LSym, newprog obj.ProgAlloc) {
 				pcAfterCall-- // sigpanic expects to be called without advancing the pc
 			}
 
-			// SP -= 8
+			// Reserve a continuation slot on the Go stack.
 			p = appendp(p, AGet, regAddr(REG_SP))
-			p = appendp(p, AI32Const, constAddr(8))
+			p = appendp(p, AI32Const, constAddr(ResumeAddressSize))
 			p = appendp(p, AI32Sub)
 			p = appendp(p, ASet, regAddr(REG_SP))
 
@@ -472,8 +482,8 @@ func preprocess(ctxt *obj.Link, s *obj.LSym, newprog obj.ProgAlloc) {
 			p = appendp(p, AI64Const, obj.Addr{
 				Type:   obj.TYPE_ADDR,
 				Name:   obj.NAME_EXTERN,
-				Sym:    s,           // PC_F
-				Offset: pcAfterCall, // PC_B
+				Sym:    s,           // synthetic PC for the function
+				Offset: pcAfterCall, // local resume PC
 			})
 			p = appendp(p, AI64Store, constAddr(0))
 
@@ -488,19 +498,7 @@ func preprocess(ctxt *obj.Link, s *obj.LSym, newprog obj.ProgAlloc) {
 
 			case obj.TYPE_NONE:
 				// (target PC is on stack)
-				p = appendp(p, AI64Const, constAddr(16)) // only needs PC_F bits (16-63), PC_B bits (0-15) are zero
-				p = appendp(p, AI64ShrU)
-				p = appendp(p, AI32WrapI64)
-
-				// Set PC_B parameter to function entry.
-				// We need to push this before pushing the target PC_F,
-				// so temporarily pop PC_F, using our PC_B as a
-				// scratch register, and push it back after pushing 0.
-				p = appendp(p, ASet, regAddr(REG_PC_B))
-				p = appendp(p, AI32Const, constAddr(0))
-				p = appendp(p, AGet, regAddr(REG_PC_B))
-
-				p = appendp(p, ACallIndirect)
+				p = appendIndirectCall(ctxt.Arch.Arch, p, appendp)
 
 			default:
 				panic("bad target for CALL")
@@ -542,9 +540,9 @@ func preprocess(ctxt *obj.Link, s *obj.LSym, newprog obj.ProgAlloc) {
 				break
 			}
 
-			// SP += 8
+			// Pop the continuation slot from the Go stack.
 			p = appendp(p, AGet, regAddr(REG_SP))
-			p = appendp(p, AI32Const, constAddr(8))
+			p = appendp(p, AI32Const, constAddr(ResumeAddressSize))
 			p = appendp(p, AI32Add)
 			p = appendp(p, ASet, regAddr(REG_SP))
 
@@ -567,7 +565,7 @@ func preprocess(ctxt *obj.Link, s *obj.LSym, newprog obj.ProgAlloc) {
 			p.From.Offset += framesize
 		case obj.NAME_PARAM:
 			p.From.Reg = REG_SP
-			p.From.Offset += framesize + 8 // parameters are after the frame and the 8-byte return address
+			p.From.Offset += framesize + ResumeAddressSize
 		}
 
 		switch p.To.Name {
@@ -575,7 +573,7 @@ func preprocess(ctxt *obj.Link, s *obj.LSym, newprog obj.ProgAlloc) {
 			p.To.Offset += framesize
 		case obj.NAME_PARAM:
 			p.To.Reg = REG_SP
-			p.To.Offset += framesize + 8 // parameters are after the frame and the 8-byte return address
+			p.To.Offset += framesize + ResumeAddressSize
 		}
 
 		switch p.As {
@@ -602,7 +600,8 @@ func preprocess(ctxt *obj.Link, s *obj.LSym, newprog obj.ProgAlloc) {
 			}
 
 		case AI32Load, AI64Load, AF32Load, AF64Load, AI32Load8S, AI32Load8U, AI32Load16S, AI32Load16U,
-			AI64Load8S, AI64Load8U, AI64Load16S, AI64Load16U, AI64Load32S, AI64Load32U, AV128Load:
+			AI64Load8S, AI64Load8U, AI64Load16S, AI64Load16U, AI64Load32S, AI64Load32U, AV128Load,
+			AI32AtomicLoad, AI64AtomicLoad, AI32AtomicLoad8U:
 			if p.From.Type == obj.TYPE_MEM {
 				as := p.As
 				from := p.From
@@ -766,7 +765,7 @@ func preprocess(ctxt *obj.Link, s *obj.LSym, newprog obj.ProgAlloc) {
 }
 
 // Generate function body for wasmimport wrapper function.
-func genWasmImportWrapper(s *obj.LSym, appendp func(p *obj.Prog, as obj.As, args ...obj.Addr) *obj.Prog) {
+func genWasmImportWrapper(ctxt *obj.Link, s *obj.LSym, appendp func(p *obj.Prog, as obj.As, args ...obj.Addr) *obj.Prog) {
 	wi := s.Func().WasmImport
 	wi.CreateAuxSym()
 	p := s.Func().Text
@@ -797,19 +796,49 @@ func genWasmImportWrapper(s *obj.LSym, appendp func(p *obj.Prog, as obj.As, args
 			// https://github.com/WebAssembly/multi-value/blob/master/proposals/multi-value/Overview.md
 			panic("invalid results type") // impossible until multi-value proposal has landed
 		}
+		libcCall := wi.Module == LibcModule
+		var csp obj.WasmField
+		if libcCall {
+			found := false
+			for _, f := range wi.Params {
+				if f.Type == obj.WasmGoStackPointer {
+					csp = f
+					found = true
+					break
+				}
+			}
+			if !found {
+				panic("libc wasm import has no C stack pointer")
+			}
+
+			p = appendp(p, AGet, regAddr(REG_SP))
+			p = appendp(p, AI64ExtendI32U)
+			p = appendp(p, ASet, regAddr(REG_R14))
+			p = appendp(p, AGet, regAddr(REG_CSP))
+			p = appendp(p, AI64ExtendI32U)
+			p = appendp(p, ASet, regAddr(REG_R13))
+			p = appendp(p, AGet, regAddr(REG_SP))
+			p = appendp(p, AI32Load, constAddr(csp.Offset+8))
+			p = appendp(p, AI64ExtendI32U)
+			p = appendp(p, ASet, regAddr(REG_R15))
+		}
+
 		for _, f := range wi.Params {
+			if f.Type == obj.WasmGoStackPointer {
+				continue
+			}
 			// Each load instructions will consume the value of sp on the stack, so
 			// we need to read sp for each param. WASM appears to not have a stack dup instruction
 			// (a strange omission for a stack-based VM), if it did, we'd be using the dup here.
 			p = appendp(p, AGet, regAddr(REG_SP))
 
 			// Offset is the location of the param on the Go stack (ie relative to sp).
-			// Because of our call convention, the parameters are located an additional 8 bytes
-			// from sp because we store the return address as an int64 at the bottom of the stack.
+			// Because of our call convention, the parameters are located after the
+			// continuation address at the bottom of the stack.
 			// Ie the stack looks like [return_addr, param3, param2, param1, etc]
 
-			// Ergo, we add 8 to the true byte offset of the param to skip the return address.
-			loadOffset := f.Offset + 8
+			// Skip the continuation address to find the true parameter offset.
+			loadOffset := f.Offset + ResumeAddressSize
 
 			// We're reading the value from the Go stack onto the WASM stack and leaving it there
 			// for CALL to pick them up.
@@ -833,18 +862,56 @@ func genWasmImportWrapper(s *obj.LSym, appendp func(p *obj.Prog, as obj.As, args
 			}
 		}
 
+		if libcCall {
+			p = appendp(p, AGet, regAddr(REG_R15))
+			p = appendp(p, AI32WrapI64)
+			p = appendp(p, AIf)
+			p = appendp(p, AGet, regAddr(REG_R15))
+			p = appendp(p, AI32WrapI64)
+			p = appendp(p, AI32Load, constAddr(0))
+			p = appendp(p, ASet, regAddr(REG_CSP))
+			p = appendp(p, AElse)
+			p = appendp(p, AGet, regAddr(REG_R14))
+			p = appendp(p, AI32WrapI64)
+			p = appendp(p, ASet, regAddr(REG_CSP))
+			p = appendp(p, AEnd)
+		}
+
 		// The call instruction is marked as being for a wasm import so that a later phase
 		// will generate relocation information that allows us to patch this with then
 		// offset of the imported function in the wasm imports.
 		p = appendp(p, ACall, to)
 		p.Mark = WasmImport
 
+		if libcCall {
+			if len(wi.Results) == 1 {
+				p = preserveWasmResult(p, wi.Results[0].Type, appendp)
+			}
+			p = appendp(p, AGet, regAddr(REG_R15))
+			p = appendp(p, AI32WrapI64)
+			p = appendp(p, AIf)
+			p = appendp(p, AGet, regAddr(REG_R15))
+			p = appendp(p, AI32WrapI64)
+			p = appendp(p, AGet, regAddr(REG_CSP))
+			p = appendp(p, AI32Store, constAddr(0))
+			p = appendp(p, AEnd)
+			p = appendp(p, AGet, regAddr(REG_R13))
+			p = appendp(p, AI32WrapI64)
+			p = appendp(p, ASet, regAddr(REG_CSP))
+			p = appendp(p, AGet, regAddr(REG_R14))
+			p = appendp(p, AI32WrapI64)
+			p = appendp(p, ASet, regAddr(REG_SP))
+			if len(wi.Results) == 1 {
+				p = restoreWasmResult(p, wi.Results[0].Type, appendp)
+			}
+		}
+
 		if len(wi.Results) == 1 {
 			f := wi.Results[0]
 
-			// Much like with the params, we need to adjust the offset we store the result value
-			// to by 8 bytes to account for the return address on the Go stack.
-			storeOffset := f.Offset + 8
+			// Much like with the params, skip the continuation address when storing
+			// the result on the Go stack.
+			storeOffset := f.Offset + ResumeAddressSize
 
 			// We need to push SP on the Wasm stack for the Store instruction, which needs to
 			// be pushed before the value (call result). So we pop the value into a register,
@@ -883,7 +950,11 @@ func genWasmImportWrapper(s *obj.LSym, appendp func(p *obj.Prog, as obj.As, args
 				p = appendp(p, ASet, regAddr(REG_R0))
 				p = appendp(p, AGet, regAddr(REG_SP))
 				p = appendp(p, AGet, regAddr(REG_R0))
-				p = appendp(p, AI64Store, constAddr(storeOffset))
+				if ctxt.Arch.PtrSize == 4 {
+					p = appendp(p, AI64Store32, constAddr(storeOffset))
+				} else {
+					p = appendp(p, AI64Store, constAddr(storeOffset))
+				}
 			case obj.WasmBool:
 				p = appendp(p, AI64ExtendI32U)
 				p = appendp(p, ASet, regAddr(REG_R0))
@@ -899,8 +970,44 @@ func genWasmImportWrapper(s *obj.LSym, appendp func(p *obj.Prog, as obj.As, args
 	p = appendp(p, obj.ARET)
 }
 
+func preserveWasmResult(p *obj.Prog, typ obj.WasmFieldType, appendp func(p *obj.Prog, as obj.As, args ...obj.Addr) *obj.Prog) *obj.Prog {
+	switch typ {
+	case obj.WasmI32, obj.WasmPtr, obj.WasmBool:
+		p = appendp(p, AI64ExtendI32U)
+		return appendp(p, ASet, regAddr(REG_R0))
+	case obj.WasmI64:
+		return appendp(p, ASet, regAddr(REG_R0))
+	case obj.WasmF32:
+		return appendp(p, ASet, regAddr(REG_F0))
+	case obj.WasmF64:
+		return appendp(p, ASet, regAddr(REG_F16))
+	case obj.WasmV128:
+		return appendp(p, ASet, regAddr(REG_V0))
+	default:
+		panic("bad libc result type")
+	}
+}
+
+func restoreWasmResult(p *obj.Prog, typ obj.WasmFieldType, appendp func(p *obj.Prog, as obj.As, args ...obj.Addr) *obj.Prog) *obj.Prog {
+	switch typ {
+	case obj.WasmI32, obj.WasmPtr, obj.WasmBool:
+		p = appendp(p, AGet, regAddr(REG_R0))
+		return appendp(p, AI32WrapI64)
+	case obj.WasmI64:
+		return appendp(p, AGet, regAddr(REG_R0))
+	case obj.WasmF32:
+		return appendp(p, AGet, regAddr(REG_F0))
+	case obj.WasmF64:
+		return appendp(p, AGet, regAddr(REG_F16))
+	case obj.WasmV128:
+		return appendp(p, AGet, regAddr(REG_V0))
+	default:
+		panic("bad libc result type")
+	}
+}
+
 // Generate function body for wasmexport wrapper function.
-func genWasmExportWrapper(s *obj.LSym, appendp func(p *obj.Prog, as obj.As, args ...obj.Addr) *obj.Prog) {
+func genWasmExportWrapper(ctxt *obj.Link, s *obj.LSym, appendp func(p *obj.Prog, as obj.As, args ...obj.Addr) *obj.Prog) {
 	we := s.Func().WasmExport
 	we.CreateAuxSym()
 	p := s.Func().Text
@@ -912,13 +1019,30 @@ func genWasmExportWrapper(s *obj.LSym, appendp func(p *obj.Prog, as obj.As, args
 		panic("wrapper functions for WASM export should not have a body")
 	}
 
-	// Detect and error out if called before runtime initialization
-	// SP is 0 if not initialized
-	p = appendp(p, AGet, regAddr(REG_SP))
-	p = appendp(p, AI32Eqz)
-	p = appendp(p, AIf)
-	p = appendp(p, ACall, obj.Addr{Type: obj.TYPE_MEM, Name: obj.NAME_EXTERN, Sym: runtimeNotInitialized})
-	p = appendp(p, AEnd)
+	if s.Name == WasixSignalExport {
+		p = appendp(p, AGet, regAddr(REG_SP))
+		p = appendp(p, AI64ExtendI32U)
+		p = appendp(p, ASet, regAddr(REG_R1))
+		p = appendp(p, AGet, regAddr(REG_CSP))
+		p = appendp(p, ASet, regAddr(REG_SP))
+	} else if s.Name == WasixMainExport || s.Name == WasixThreadStartExport {
+		p = appendp(p, AGet, regAddr(REG_CSP))
+		p = appendp(p, ASet, regAddr(REG_SP))
+	} else if s.Name == WasixCgoCallbackExport {
+		p = appendp(p, AGet, regAddr(REGG))
+		p = appendp(p, AI64Eqz)
+		p = appendp(p, AIf)
+		p = appendp(p, AGet, regAddr(REG_CSP))
+		p = appendp(p, ASet, regAddr(REG_SP))
+		p = appendp(p, AEnd)
+	} else {
+		// SP is zero before runtime initialization.
+		p = appendp(p, AGet, regAddr(REG_SP))
+		p = appendp(p, AI32Eqz)
+		p = appendp(p, AIf)
+		p = appendp(p, ACall, obj.Addr{Type: obj.TYPE_MEM, Name: obj.NAME_EXTERN, Sym: runtimeNotInitialized})
+		p = appendp(p, AEnd)
+	}
 
 	// Now that we've checked the SP, generate the prologue
 	if framesize > 0 {
@@ -946,7 +1070,11 @@ func genWasmExportWrapper(s *obj.LSym, appendp func(p *obj.Prog, as obj.As, args
 			p = appendp(p, AV128Store, constAddr(f.Offset))
 		case obj.WasmPtr:
 			p = appendp(p, AI64ExtendI32U)
-			p = appendp(p, AI64Store, constAddr(f.Offset))
+			if ctxt.Arch.PtrSize == 4 {
+				p = appendp(p, AI64Store32, constAddr(f.Offset))
+			} else {
+				p = appendp(p, AI64Store, constAddr(f.Offset))
+			}
 		case obj.WasmBool:
 			p = appendp(p, AI32Store8, constAddr(f.Offset))
 		default:
@@ -957,9 +1085,9 @@ func genWasmExportWrapper(s *obj.LSym, appendp func(p *obj.Prog, as obj.As, args
 	// Call the Go function.
 	// XXX maybe use ACALL and let later phase expand? But we don't use PC_B. Maybe we should?
 	// Go calling convention expects we push a return PC before call.
-	// SP -= 8
+	// Reserve a continuation slot on the Go stack.
 	p = appendp(p, AGet, regAddr(REG_SP))
-	p = appendp(p, AI32Const, constAddr(8))
+	p = appendp(p, AI32Const, constAddr(ResumeAddressSize))
 	p = appendp(p, AI32Sub)
 	p = appendp(p, ASet, regAddr(REG_SP))
 	// write return address to Go stack
@@ -967,8 +1095,8 @@ func genWasmExportWrapper(s *obj.LSym, appendp func(p *obj.Prog, as obj.As, args
 	retAddr := obj.Addr{
 		Type:   obj.TYPE_ADDR,
 		Name:   obj.NAME_EXTERN,
-		Sym:    s, // PC_F
-		Offset: 1, // PC_B=1, past the prologue, so we have the right SP delta
+		Sym:    s, // synthetic PC for the wrapper
+		Offset: 1, // past the prologue, so we have the right SP delta
 	}
 	if framesize == 0 {
 		// Frameless function, no prologue.
@@ -984,9 +1112,14 @@ func genWasmExportWrapper(s *obj.LSym, appendp func(p *obj.Prog, as obj.As, args
 	// until a normal return (non-unwinding) back to this function.
 	p = appendp(p, AIf)
 	p = appendp(p, AI64Const, retAddr)
-	p = appendp(p, AI64Const, constAddr(16))
-	p = appendp(p, AI64ShrU)
-	p = appendp(p, AI32WrapI64)
+	if ctxt.Arch.Arch == sys.ArchWasm32 {
+		p = appendp(p, AI32WrapI64)
+		p = appendWasm32ResumeTableLoad(p, abi.WasmResumeTableOffset, appendp)
+	} else {
+		p = appendp(p, AI64Const, constAddr(legacyResumePCBlockBits))
+		p = appendp(p, AI64ShrU)
+		p = appendp(p, AI32WrapI64)
+	}
 	p = appendp(p, ACall, obj.Addr{Type: obj.TYPE_MEM, Name: obj.NAME_EXTERN, Sym: wasm_pc_f_loop_export})
 	p = appendp(p, AEnd)
 
@@ -1024,7 +1157,44 @@ func genWasmExportWrapper(s *obj.LSym, appendp func(p *obj.Prog, as obj.As, args
 		p = appendp(p, AI32Add)
 		p = appendp(p, ASet, regAddr(REG_SP))
 	}
+	if s.Name == WasixSignalExport {
+		p = appendp(p, AGet, regAddr(REG_R1))
+		p = appendp(p, AI32WrapI64)
+		p = appendp(p, ASet, regAddr(REG_SP))
+	}
 	p = appendp(p, AReturn)
+}
+
+func appendIndirectCall(arch *sys.Arch, p *obj.Prog, appendp func(p *obj.Prog, as obj.As, args ...obj.Addr) *obj.Prog) *obj.Prog {
+	if arch == sys.ArchWasm32 {
+		p = appendp(p, AI32WrapI64)
+		p = appendp(p, ASet, regAddr(REG_PC_B))
+		p = appendp(p, AGet, regAddr(REG_PC_B))
+		p = appendWasm32ResumeTableLoad(p, abi.WasmResumeBlockOffset, appendp)
+		p = appendp(p, AGet, regAddr(REG_PC_B))
+		p = appendWasm32ResumeTableLoad(p, abi.WasmResumeTableOffset, appendp)
+	} else {
+		p = appendp(p, AI64Const, constAddr(legacyResumePCBlockBits))
+		p = appendp(p, AI64ShrU)
+		p = appendp(p, AI32WrapI64)
+
+		// Set PC_B parameter to function entry.
+		// We need to push this before pushing the target PC_F,
+		// so temporarily pop PC_F, using REG_PC_B as a scratch
+		// register, and push it back after pushing 0.
+		p = appendp(p, ASet, regAddr(REG_PC_B))
+		p = appendp(p, AI32Const, constAddr(0))
+		p = appendp(p, AGet, regAddr(REG_PC_B))
+	}
+	return appendp(p, ACallIndirect)
+}
+
+func appendWasm32ResumeTableLoad(p *obj.Prog, fieldOffset int64, appendp func(p *obj.Prog, as obj.As, args ...obj.Addr) *obj.Prog) *obj.Prog {
+	p = appendp(p, AI32Const, constAddr(abi.WasmResumeEntrySize))
+	p = appendp(p, AI32Mul)
+	p = appendp(p, AI32Const, obj.Addr{Type: obj.TYPE_ADDR, Name: obj.NAME_EXTERN, Sym: wasmResumeTable})
+	p = appendp(p, AI32Add)
+	return appendp(p, AI32Load, constAddr(fieldOffset))
 }
 
 func constAddr(value int64) obj.Addr {
@@ -1086,6 +1256,7 @@ func assemble(ctxt *obj.Link, s *obj.LSym, newprog obj.ProgAlloc) {
 		REG_RET2 - MINREG:  {true, 5},
 		REG_RET3 - MINREG:  {true, 6},
 		REG_PAUSE - MINREG: {true, 7},
+		REG_CSP - MINREG:   {true, 8},
 	}
 	var varDecls []*varDecl
 	useAssemblyRegMap := func() {
@@ -1097,6 +1268,9 @@ func assemble(ctxt *obj.Link, s *obj.LSym, newprog obj.ProgAlloc) {
 	// Function starts with declaration of locals: numbers and types.
 	// Some functions use a special calling convention.
 	switch s.Name {
+	case WasixSignalExport:
+		varDecls = []*varDecl{{count: 1, typ: i64}}
+		useAssemblyRegMap()
 	case "_rt0_wasm_js", "_rt0_wasm_wasip1", "_rt0_wasm_wasip1_lib",
 		"wasm_export_run", "wasm_export_resume", "wasm_export_getsp",
 		"wasm_pc_f_loop", "runtime.wasmDiv", "runtime.wasmTruncS", "runtime.wasmTruncU", "memeqbody":
@@ -1180,7 +1354,7 @@ func assemble(ctxt *obj.Link, s *obj.LSym, newprog obj.ProgAlloc) {
 
 	if hasLocalSP {
 		// Copy SP from its global variable into a local variable. Accessing a local variable is more efficient.
-		updateLocalSP(w)
+		updateLocalSP(ctxt, s, w)
 	}
 
 	for p := s.Func().Text; p != nil; p = p.Link {
@@ -1201,10 +1375,11 @@ func assemble(ctxt *obj.Link, s *obj.LSym, newprog obj.ProgAlloc) {
 			}
 			if v.global {
 				writeOpcode(w, AGlobalGet)
+				writeGlobalIndex(ctxt, s, w, v.index)
 			} else {
 				writeOpcode(w, ALocalGet)
+				writeUleb128(w, v.index)
 			}
-			writeUleb128(w, v.index)
 			continue
 
 		case ASet:
@@ -1222,6 +1397,7 @@ func assemble(ctxt *obj.Link, s *obj.LSym, newprog obj.ProgAlloc) {
 			}
 			if v.global {
 				writeOpcode(w, AGlobalSet)
+				writeGlobalIndex(ctxt, s, w, v.index)
 			} else {
 				if p.Link.As == AGet && p.Link.From.Reg == reg {
 					writeOpcode(w, ALocalTee)
@@ -1229,8 +1405,8 @@ func assemble(ctxt *obj.Link, s *obj.LSym, newprog obj.ProgAlloc) {
 				} else {
 					writeOpcode(w, ALocalSet)
 				}
+				writeUleb128(w, v.index)
 			}
-			writeUleb128(w, v.index)
 			continue
 
 		case ATee:
@@ -1312,7 +1488,7 @@ func assemble(ctxt *obj.Link, s *obj.LSym, newprog obj.ProgAlloc) {
 				})
 				if hasLocalSP {
 					// The stack may have moved, which changes SP. Update the local SP variable.
-					updateLocalSP(w)
+					updateLocalSP(ctxt, s, w)
 				}
 
 			default:
@@ -1336,11 +1512,16 @@ func assemble(ctxt *obj.Link, s *obj.LSym, newprog obj.ProgAlloc) {
 			writeUleb128(w, uint64(p.To.Offset))
 
 		case ACallIndirect:
+			s.AddRel(ctxt, obj.Reloc{
+				Type: objabi.R_WASMTYPE,
+				Off:  int32(w.Len()),
+				Add:  p.To.Offset,
+			})
 			writeUleb128(w, uint64(p.To.Offset))
 			w.WriteByte(0x00) // reserved value
 			if hasLocalSP {
 				// The stack may have moved, which changes SP. Update the local SP variable.
-				updateLocalSP(w)
+				updateLocalSP(ctxt, s, w)
 			}
 
 		case AI32Const, AI64Const:
@@ -1367,7 +1548,8 @@ func assemble(ctxt *obj.Link, s *obj.LSym, newprog obj.ProgAlloc) {
 			w.Write(b)
 
 		case AI32Load, AI64Load, AF32Load, AF64Load, AI32Load8S, AI32Load8U, AI32Load16S, AI32Load16U,
-			AI64Load8S, AI64Load8U, AI64Load16S, AI64Load16U, AI64Load32S, AI64Load32U, AV128Load:
+			AI64Load8S, AI64Load8U, AI64Load16S, AI64Load16U, AI64Load32S, AI64Load32U, AV128Load,
+			AI32AtomicLoad, AI64AtomicLoad, AI32AtomicLoad8U:
 			if p.From.Offset < 0 {
 				panic("negative offset for *Load")
 			}
@@ -1380,7 +1562,13 @@ func assemble(ctxt *obj.Link, s *obj.LSym, newprog obj.ProgAlloc) {
 			writeUleb128(w, align(p.As))
 			writeUleb128(w, uint64(p.From.Offset))
 
-		case AI32Store, AI64Store, AF32Store, AF64Store, AI32Store8, AI32Store16, AI64Store8, AI64Store16, AI64Store32, AV128Store:
+		case AI32Store, AI64Store, AF32Store, AF64Store, AI32Store8, AI32Store16, AI64Store8, AI64Store16, AI64Store32, AV128Store,
+			AI32AtomicStore, AI64AtomicStore, AI32AtomicStore8,
+			AI32AtomicRmwAdd, AI64AtomicRmwAdd,
+			AI32AtomicRmwXchg, AI64AtomicRmwXchg, AI32AtomicRmw8XchgU,
+			AI32AtomicRmwAnd, AI32AtomicRmw8AndU,
+			AI32AtomicRmwOr, AI32AtomicRmw8OrU,
+			AI32AtomicRmwCmpxchg, AI64AtomicRmwCmpxchg:
 			if p.To.Offset < 0 {
 				panic("negative offset")
 			}
@@ -1391,6 +1579,9 @@ func assemble(ctxt *obj.Link, s *obj.LSym, newprog obj.ProgAlloc) {
 			writeUleb128(w, uint64(p.To.Offset))
 
 		case ACurrentMemory, AGrowMemory, AMemoryFill:
+			w.WriteByte(0x00)
+
+		case AAtomicFence:
 			w.WriteByte(0x00)
 
 		case AMemoryCopy:
@@ -1405,14 +1596,33 @@ func assemble(ctxt *obj.Link, s *obj.LSym, newprog obj.ProgAlloc) {
 	s.P = w.Bytes()
 }
 
-func updateLocalSP(w *bytes.Buffer) {
+func updateLocalSP(ctxt *obj.Link, s *obj.LSym, w *bytes.Buffer) {
 	writeOpcode(w, AGlobalGet)
-	writeUleb128(w, 0) // global SP
+	writeGlobalIndex(ctxt, s, w, 0)
 	writeOpcode(w, ALocalSet)
 	writeUleb128(w, 1) // local SP
 }
 
+func writeGlobalIndex(ctxt *obj.Link, s *obj.LSym, w *bytes.Buffer, index uint64) {
+	s.AddRel(ctxt, obj.Reloc{
+		Type: objabi.R_WASMGLOBAL,
+		Off:  int32(w.Len()),
+		Add:  int64(index),
+	})
+	writeUleb128(w, index)
+}
+
 func writeOpcode(w *bytes.Buffer, as obj.As) {
+	if as == AAtomicFence {
+		w.WriteByte(0xFE)
+		w.WriteByte(0x03)
+		return
+	}
+	if enc, ok := atomicEncodings[as]; ok {
+		w.WriteByte(0xFE)
+		writeUleb128(w, enc.opcode)
+		return
+	}
 	switch {
 	case as < AUnreachable:
 		panic(fmt.Sprintf("unexpected assembler op: %s", as))
@@ -1458,7 +1668,7 @@ const (
 
 func regType(reg int16) valueType {
 	switch {
-	case reg == REG_SP:
+	case reg == REG_SP, reg == REG_CSP:
 		return i32
 	case reg >= REG_R0 && reg <= REG_R15:
 		return i64
@@ -1474,6 +1684,9 @@ func regType(reg int16) valueType {
 }
 
 func align(as obj.As) uint64 {
+	if enc, ok := atomicEncodings[as]; ok {
+		return enc.align
+	}
 	switch as {
 	case AI32Load8S, AI32Load8U, AI64Load8S, AI64Load8U, AI32Store8, AI64Store8:
 		return 0
@@ -1488,6 +1701,31 @@ func align(as obj.As) uint64 {
 	default:
 		panic("align: bad op")
 	}
+}
+
+type atomicEncoding struct {
+	opcode uint64
+	align  uint64
+}
+
+var atomicEncodings = map[obj.As]atomicEncoding{
+	AI32AtomicLoad:       {0x10, 2},
+	AI64AtomicLoad:       {0x11, 3},
+	AI32AtomicLoad8U:     {0x12, 0},
+	AI32AtomicStore:      {0x17, 2},
+	AI64AtomicStore:      {0x18, 3},
+	AI32AtomicStore8:     {0x19, 0},
+	AI32AtomicRmwAdd:     {0x1E, 2},
+	AI64AtomicRmwAdd:     {0x1F, 3},
+	AI32AtomicRmwAnd:     {0x2C, 2},
+	AI32AtomicRmw8AndU:   {0x2E, 0},
+	AI32AtomicRmwOr:      {0x33, 2},
+	AI32AtomicRmw8OrU:    {0x35, 0},
+	AI32AtomicRmwXchg:    {0x41, 2},
+	AI64AtomicRmwXchg:    {0x42, 3},
+	AI32AtomicRmw8XchgU:  {0x43, 0},
+	AI32AtomicRmwCmpxchg: {0x48, 2},
+	AI64AtomicRmwCmpxchg: {0x49, 3},
 }
 
 func writeUleb128(w io.ByteWriter, v uint64) {

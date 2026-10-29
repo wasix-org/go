@@ -1830,6 +1830,10 @@ func (p *Package) gccCmd(ofile string) []string {
 			"-fno-builtin",
 		)
 	}
+	if goos == "wasix" {
+		// wasixcc consumes -gdwarf-2 without forwarding it to clang.
+		c = append(c, "-g2")
+	}
 
 	c = append(c, p.GccOptions...)
 	c = append(c, gccMachine()...)
@@ -2218,7 +2222,44 @@ func (p *Package) gccDebug(stdin []byte, nnames int) (d *dwarf.Data, ints []int6
 		buildStrings()
 		return d, ints, floats, strs
 	}
-	fatalf("cannot parse gcc output %s as ELF, Mach-O, PE, XCOFF object", ofile)
+	if f, err := openWasmObject(ofile); err == nil {
+		d, err := f.DWARF()
+		if err != nil {
+			fatalf("cannot load DWARF output from %s: %v", ofile, err)
+		}
+		for name, data := range f.symbolData() {
+			switch {
+			case isDebugInts(name):
+				ints = make([]int64, len(data)/8)
+				for i := range ints {
+					ints[i] = int64(binary.LittleEndian.Uint64(data[i*8:]))
+				}
+			case isDebugFloats(name):
+				floats = make([]float64, len(data)/8)
+				for i := range floats {
+					floats[i] = math.Float64frombits(binary.LittleEndian.Uint64(data[i*8:]))
+				}
+			default:
+				if n := indexOfDebugStr(name); n != -1 {
+					strdata[n] = string(data)
+				}
+				if n := indexOfDebugStrlen(name); n != -1 {
+					if len(data) < 8 {
+						fatalf("invalid string literal length")
+					}
+					strlen := binary.LittleEndian.Uint64(data[:8])
+					if strlen > (1<<(uint(p.IntSize*8)-1) - 1) {
+						fatalf("string literal too big")
+					}
+					strlens[n] = int(strlen)
+				}
+			}
+		}
+		buildStrings()
+		return d, ints, floats, strs
+	} else {
+		fatalf("cannot parse gcc output %s as ELF, Mach-O, PE, XCOFF, or WebAssembly object: %v", ofile, err)
+	}
 	panic("not reached")
 }
 

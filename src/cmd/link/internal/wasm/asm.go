@@ -12,6 +12,7 @@ import (
 	"cmd/link/internal/ld"
 	"cmd/link/internal/loader"
 	"cmd/link/internal/sym"
+	"encoding/binary"
 	"fmt"
 	"internal/abi"
 	"internal/buildcfg"
@@ -45,7 +46,59 @@ const (
 // funcValueOffset is the offset between the PC_F value of a function and the index of the function in WebAssembly
 const funcValueOffset = 0x1000 // TODO(neelance): make function addresses play nice with heap addresses
 
+const (
+	wasmResumeTableName    = "runtime.wasmResumeTable"
+	wasmResumeTableLenName = "runtime.wasmResumeTableLen"
+)
+
 func gentext(ctxt *ld.Link, ldr *loader.Loader) {
+	if buildcfg.GOARCH != "wasm32" {
+		return
+	}
+
+	table := ldr.CreateSymForUpdate(wasmResumeTableName, 0)
+	entries := uint64(1) // PC 0 is not a valid continuation.
+	for _, fn := range ctxt.Textp {
+		entries += wasm32SyntheticPCSpan(wasm32ResumeCount(ldr, fn))
+	}
+	if entries > uint64(^uint32(0))/abi.WasmResumeEntrySize {
+		ldr.Errorf(table.Sym(), "WebAssembly resume table exceeds the wasm32 address space")
+		entries = 1
+	}
+
+	table.SetType(sym.SRODATA)
+	table.SetAlign(4)
+	table.SetLocal(true)
+	table.SetData(make([]byte, entries*abi.WasmResumeEntrySize))
+	table.SetSize(int64(entries * abi.WasmResumeEntrySize))
+
+	length := ldr.CreateSymForUpdate(wasmResumeTableLenName, 0)
+	length.SetType(sym.SRODATA)
+	length.SetAlign(4)
+	length.SetLocal(true)
+	length.SetData(make([]byte, 4))
+	binary.LittleEndian.PutUint32(length.Data(), uint32(entries))
+	length.SetSize(4)
+}
+
+func wasm32ResumeCount(ldr *loader.Loader, s loader.Sym) uint64 {
+	if ldr.SymName(s) == "go:buildid" || ldr.SymSize(s) < 1 {
+		return 1
+	}
+	return uint64(ldr.SymSize(s))
+}
+
+func wasm32SyntheticPCSpan(count uint64) uint64 {
+	return max(count, uint64(abi.MINFUNC))
+}
+
+func wasm32SyntheticPCRange(va, count uint64) (pc, next uint64, ok bool) {
+	pc = va + 1
+	span := wasm32SyntheticPCSpan(count)
+	if pc > uint64(^uint32(0)) || span > uint64(^uint32(0))-pc+1 {
+		return 0, va, false
+	}
+	return pc, va + span, true
 }
 
 type wasmFunc struct {
@@ -75,7 +128,7 @@ var wasmFuncTypes = map[string]*wasmFuncType{
 	"wasm_export_resume":      {Params: []byte{}},                                         //
 	"wasm_export_getsp":       {Results: []byte{I32}},                                     // sp
 	"wasm_pc_f_loop":          {Params: []byte{}},                                         //
-	"wasm_pc_f_loop_export":   {Params: []byte{I32}},                                      // pc_f
+	"wasm_pc_f_loop_export":   {Params: []byte{I32}},                                      // stop table slot
 	"runtime.wasmDiv":         {Params: []byte{I64, I64}, Results: []byte{I64}},           // x, y -> x/y
 	"runtime.wasmTruncS":      {Params: []byte{F64}, Results: []byte{I64}},                // x -> int(x)
 	"runtime.wasmTruncU":      {Params: []byte{F64}, Results: []byte{I64}},                // x -> uint(x)
@@ -96,6 +149,18 @@ var wasmFuncTypes = map[string]*wasmFuncType{
 }
 
 func assignAddress(ldr *loader.Loader, sect *sym.Section, n int, s loader.Sym, va uint64, isTramp bool) (*sym.Section, int, uint64) {
+	if buildcfg.GOARCH == "wasm32" {
+		ldr.SetSymSect(s, sect)
+		count := wasm32ResumeCount(ldr, s)
+		pc, next, ok := wasm32SyntheticPCRange(va, count)
+		if !ok {
+			ldr.Errorf(s, "WebAssembly synthetic PC space exhausted")
+			return sect, n, va
+		}
+		ldr.SetSymValue(s, int64(pc))
+		return sect, n, next
+	}
+
 	// WebAssembly functions do not live in the same address space as the linear memory.
 	// Instead, WebAssembly automatically assigns indices. Imported functions (section "import")
 	// have indices 0 to n. They are followed by native functions (sections "function" and "code")
@@ -111,7 +176,8 @@ func assignAddress(ldr *loader.Loader, sect *sym.Section, n int, s loader.Sym, v
 	// However, there is no PC register, only PC_F and PC_B. PC_F denotes the function,
 	// PC_B the resume point inside of that function. The entry of the function has PC_B = 0.
 	ldr.SetSymSect(s, sect)
-	ldr.SetSymValue(s, int64(funcValueOffset+va/abi.MINFUNC)<<16) // va starts at zero
+	function := uint64(funcValueOffset) + va/abi.MINFUNC
+	ldr.SetSymValue(s, int64(function<<16)) // va starts at zero
 	va += uint64(abi.MINFUNC)
 	return sect, n, va
 }
@@ -124,6 +190,9 @@ type wasmDataSect struct {
 var dataSects []wasmDataSect
 
 func asmb(ctxt *ld.Link, ldr *loader.Loader) {
+	if buildcfg.GOOS == "wasix" && ctxt.LinkMode == ld.LinkExternal {
+		return
+	}
 	sections := []*sym.Section{
 		ldr.SymSect(ldr.Lookup("runtime.rodata", 0)),
 		ldr.SymSect(ldr.Lookup("runtime.types", 0)),
@@ -144,6 +213,10 @@ func asmb(ctxt *ld.Link, ldr *loader.Loader) {
 // asmb writes the final WebAssembly module binary.
 // Spec: https://webassembly.github.io/spec/core/binary/modules.html
 func asmb2(ctxt *ld.Link, ldr *loader.Loader) {
+	if buildcfg.GOOS == "wasix" && ctxt.LinkMode == ld.LinkExternal {
+		writeExternalObject(ctxt, ldr)
+		return
+	}
 	types := []*wasmFuncType{
 		// For normal Go functions, the single parameter is PC_B,
 		// the return value is

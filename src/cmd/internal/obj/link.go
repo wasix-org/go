@@ -804,6 +804,10 @@ const (
 	// bool is not really a wasm type, but we allow it on wasmimport/wasmexport
 	// function parameters/results. 32-bit on Wasm side, 8-bit on Go side.
 	WasmBool
+
+	// WasmGoStackPointer is a Go-only parameter used by libc wrappers to
+	// locate the C stack pointer. It is not part of the imported function type.
+	WasmGoStackPointer
 )
 
 type InlMark struct {

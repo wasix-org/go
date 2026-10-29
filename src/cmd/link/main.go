@@ -68,6 +68,8 @@ func main() {
 		arch, theArch = s390x.Init()
 	case "wasm":
 		arch, theArch = wasm.Init()
+	case "wasm32":
+		arch, theArch = wasm.InitFor(sys.ArchWasm32)
 	}
 	ld.Main(arch, theArch)
 }

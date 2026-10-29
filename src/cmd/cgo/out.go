@@ -457,7 +457,7 @@ func checkImportSymName(s string) {
 // Construct a gcc struct matching the gc argument frame.
 // Assumes that in gcc, char is 1 byte, short 2 bytes, int 4 bytes, long long 8 bytes.
 // These assumptions are checked by the gccProlog.
-// Also assumes that gc convention is to word-align the
+// Also assumes that gc convention is to register-align the
 // input and output parameters.
 func (p *Package) structType(n *Name) (string, int64) {
 	// It's possible for us to see a type with a top-level const here,
@@ -506,8 +506,8 @@ func (p *Package) structType(n *Name) (string, int64) {
 		fmt.Fprintf(&buf, "\t\t%s p%d;\n", c, i)
 		off += t.Size
 	}
-	if off%p.PtrSize != 0 {
-		pad := p.PtrSize - off%p.PtrSize
+	if off%p.RegSize != 0 {
+		pad := p.RegSize - off%p.RegSize
 		fmt.Fprintf(&buf, "\t\tchar __pad%d[%d];\n", off, pad)
 		off += pad
 	}
@@ -520,8 +520,8 @@ func (p *Package) structType(n *Name) (string, int64) {
 		fmt.Fprintf(&buf, "\t\t%s r;\n", stripConst(t.C.String()))
 		off += t.Size
 	}
-	if off%p.PtrSize != 0 {
-		pad := p.PtrSize - off%p.PtrSize
+	if off%p.RegSize != 0 {
+		pad := p.RegSize - off%p.RegSize
 		fmt.Fprintf(&buf, "\t\tchar __pad%d[%d];\n", off, pad)
 		off += pad
 	}
@@ -630,7 +630,11 @@ func (p *Package) writeDefsFunc(fgo2 io.Writer, n *Name, callsMalloc *bool) {
 	}
 
 	// Wrapper calls into gcc, passing a pointer to the argument frame.
-	fmt.Fprintf(fgo2, "//go:cgo_import_static %s\n", cname)
+	if goos == "wasix" {
+		fmt.Fprintf(fgo2, "//go:cgo_import_static %s func\n", cname)
+	} else {
+		fmt.Fprintf(fgo2, "//go:cgo_import_static %s\n", cname)
+	}
 	fmt.Fprintf(fgo2, "//go:linkname __cgofn_%s %s\n", cname, cname)
 	fmt.Fprintf(fgo2, "var __cgofn_%s byte\n", cname)
 	fmt.Fprintf(fgo2, "var %s = unsafe.Pointer(&__cgofn_%s)\n", cname, cname)
@@ -773,7 +777,7 @@ func (p *Package) writeOutputFunc(fgcc *os.File, n *Name) {
 	// Gcc wrapper unpacks the C argument struct
 	// and calls the actual C function.
 	fmt.Fprintf(fgcc, "CGO_NO_SANITIZE_THREAD\n")
-	if n.AddError {
+	if n.AddError || goos == "wasix" {
 		fmt.Fprintf(fgcc, "int\n")
 	} else {
 		fmt.Fprintf(fgcc, "void\n")
@@ -841,6 +845,8 @@ func (p *Package) writeOutputFunc(fgcc *os.File, n *Name) {
 	}
 	if n.AddError {
 		fmt.Fprintf(fgcc, "\treturn _cgo_errno;\n")
+	} else if goos == "wasix" {
+		fmt.Fprintf(fgcc, "\treturn 0;\n")
 	}
 	fmt.Fprintf(fgcc, "}\n")
 	fmt.Fprintf(fgcc, "\n")

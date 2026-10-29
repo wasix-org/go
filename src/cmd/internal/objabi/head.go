@@ -49,6 +49,7 @@ const (
 	Hwasip1
 	Hwindows
 	Haix
+	Hwasix
 )
 
 func (h *HeadType) Set(s string) error {
@@ -75,6 +76,8 @@ func (h *HeadType) Set(s string) error {
 		*h = Hsolaris
 	case "wasip1":
 		*h = Hwasip1
+	case "wasix":
+		*h = Hwasix
 	case "windows":
 		*h = Hwindows
 	default:
@@ -107,6 +110,8 @@ func (h HeadType) String() string {
 		return "solaris"
 	case Hwasip1:
 		return "wasip1"
+	case Hwasix:
+		return "wasix"
 	case Hwindows:
 		return "windows"
 	}

@@ -40,6 +40,7 @@ type Package struct {
 	PackagePath string
 	PtrSize     int64
 	IntSize     int64
+	RegSize     int64
 	GccOptions  []string
 	GccIsClang  bool
 	LdFlags     []string // #cgo LDFLAGS
@@ -224,6 +225,7 @@ var ptrSizeMap = map[string]int64{
 	"shbe":     4,
 	"sparc":    4,
 	"sparc64":  8,
+	"wasm32":   4,
 }
 
 var intSizeMap = map[string]int64{
@@ -250,6 +252,7 @@ var intSizeMap = map[string]int64{
 	"shbe":     4,
 	"sparc":    4,
 	"sparc64":  8,
+	"wasm32":   4,
 }
 
 var cPrefix string
@@ -525,6 +528,10 @@ func newPackage(args []string) *Package {
 	if intSize == 0 {
 		fatalf("unknown intSize for $GOARCH %q", goarch)
 	}
+	regSize := ptrSize
+	if goarch == "wasm32" {
+		regSize = 8
+	}
 
 	// Reset locale variables so gcc emits English errors [sic].
 	os.Setenv("LANG", "en_US.UTF-8")
@@ -533,6 +540,7 @@ func newPackage(args []string) *Package {
 	p := &Package{
 		PtrSize:     ptrSize,
 		IntSize:     intSize,
+		RegSize:     regSize,
 		Written:     make(map[string]bool),
 		noCallbacks: make(map[string]bool),
 		noEscapes:   make(map[string]bool),

@@ -525,6 +525,26 @@ const (
 	AI16x8RelaxedDotI8x16I7x16S
 	AI32x4RelaxedDotI8x16I7x16AddS
 
+	// WASM threads instructions, encoded with the 0xFE prefix.
+	AAtomicFence
+	AI32AtomicLoad
+	AI64AtomicLoad
+	AI32AtomicLoad8U
+	AI32AtomicStore
+	AI64AtomicStore
+	AI32AtomicStore8
+	AI32AtomicRmwAdd
+	AI64AtomicRmwAdd
+	AI32AtomicRmwXchg
+	AI64AtomicRmwXchg
+	AI32AtomicRmw8XchgU
+	AI32AtomicRmwAnd
+	AI32AtomicRmw8AndU
+	AI32AtomicRmwOr
+	AI32AtomicRmw8OrU
+	AI32AtomicRmwCmpxchg
+	AI64AtomicRmwCmpxchg
+
 	ALast // Sentinel: End of low-level WebAssembly instructions.
 
 	ARESUMEPOINT
@@ -559,6 +579,7 @@ const (
 	REG_RET2
 	REG_RET3
 	REG_PAUSE
+	REG_CSP // libc's __stack_pointer; used only by wasix external-link wrappers
 
 	// i32 locals
 	REG_R0

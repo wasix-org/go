@@ -108,8 +108,10 @@ type Link struct {
 	compUnits []*sym.CompilationUnit // DWARF compilation units
 	runtimeCU *sym.CompilationUnit   // One of the runtime CUs, the last one seen.
 
-	loader  *loader.Loader
-	cgodata []cgodata // cgo directives to load, three strings are args for loadcgo
+	loader                 *loader.Loader
+	cgodata                []cgodata // cgo directives to load, three strings are args for loadcgo
+	wasmCgoImports         map[loader.Sym]bool
+	wasmCgoFunctionImports map[loader.Sym]bool
 
 	datap  []loader.Sym
 	dynexp []loader.Sym
@@ -122,6 +124,14 @@ type Link struct {
 	// you can create a symbol, and just a generation function will be called
 	// after the symbol's been created in the output mmap.
 	generatorSyms map[loader.Sym]generatorFunc
+}
+
+func (ctxt *Link) IsWasmCgoFunctionImport(s loader.Sym) bool {
+	return ctxt.wasmCgoFunctionImports[s]
+}
+
+func (ctxt *Link) IsWasmCgoDataImport(s loader.Sym) bool {
+	return ctxt.wasmCgoImports[s] && !ctxt.wasmCgoFunctionImports[s]
 }
 
 type cgodata struct {
@@ -155,6 +165,11 @@ func (ctxt *Link) IncVersion() int {
 // returns the maximum version number
 func (ctxt *Link) MaxVersion() int {
 	return ctxt.version
+}
+
+// DataSymbols returns the ordered static symbols selected for the output.
+func (ctxt *Link) DataSymbols() []loader.Sym {
+	return ctxt.datap
 }
 
 // generatorFunc is a convenience type.
