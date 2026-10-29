@@ -468,6 +468,11 @@ type heldLockInfo struct {
 	rank     lockRank
 }
 
+const (
+	gSafePointAsync uint8 = 1 << iota
+	gSafePointCooperative
+)
+
 type g struct {
 	// Stack parameters.
 	// stack describes the actual stack memory: [stack.lo, stack.hi).
@@ -513,10 +518,10 @@ type g struct {
 	preemptStop   bool // transition to _Gpreempted on preemption; otherwise, just deschedule
 	preemptShrink bool // shrink stack at synchronous safe point
 
-	// asyncSafePoint is set if g is stopped at an asynchronous
-	// safe point. This means there are frames on the stack
-	// without precise pointer information.
-	asyncSafePoint bool
+	// safePointState records asynchronous and compiler-inserted safe points.
+	// Either kind requires conservative stack scanning; asynchronous safe points
+	// additionally require saved extended register state.
+	safePointState uint8
 
 	paniconfault bool // panic (instead of crash) on unexpected fault address
 	gcscandone   bool // g has scanned stack; protected by _Gscan bit in status

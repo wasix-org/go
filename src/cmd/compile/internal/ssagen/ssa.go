@@ -124,6 +124,7 @@ func InitConfig() {
 	ir.Syms.GCWriteBarrier[6] = typecheck.LookupRuntimeFunc("gcWriteBarrier7")
 	ir.Syms.GCWriteBarrier[7] = typecheck.LookupRuntimeFunc("gcWriteBarrier8")
 	ir.Syms.Goschedguarded = typecheck.LookupRuntimeFunc("goschedguarded")
+	ir.Syms.CooperativePreempt = typecheck.LookupRuntimeFunc("cooperativePreempt")
 	ir.Syms.Growslice = typecheck.LookupRuntimeFunc("growslice")
 	ir.Syms.GrowsliceBuf = typecheck.LookupRuntimeFunc("growsliceBuf")
 	ir.Syms.GrowsliceBufNoAlias = typecheck.LookupRuntimeFunc("growsliceBufNoAlias")
@@ -8044,6 +8045,8 @@ func (e *ssafn) UseWriteBarrier() bool {
 
 func (e *ssafn) Syslook(name string) *obj.LSym {
 	switch name {
+	case "cooperativePreempt":
+		return ir.Syms.CooperativePreempt
 	case "goschedguarded":
 		return ir.Syms.Goschedguarded
 	case "writeBarrier":

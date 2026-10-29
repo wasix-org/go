@@ -13,6 +13,7 @@ var funcIDs = map[string]abi.FuncID{
 	"abort":              abi.FuncID_abort,
 	"asmcgocall":         abi.FuncID_asmcgocall,
 	"asyncPreempt":       abi.FuncID_asyncPreempt,
+	"cooperativePreempt": abi.FuncID_cooperativePreempt,
 	"cgocallback":        abi.FuncID_cgocallback,
 	"corostart":          abi.FuncID_corostart,
 	"debugCallV2":        abi.FuncID_debugCallV2,

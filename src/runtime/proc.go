@@ -411,6 +411,15 @@ func goschedguarded() {
 	mcall(goschedguarded_m)
 }
 
+// cooperativePreempt is the compiler-inserted loop rescheduling path. Its
+// caller may contain pointer values that are not represented in a stack map.
+//
+//go:nosplit
+func cooperativePreempt() {
+	mcall(cooperativePreempt_m)
+	getg().safePointState &^= gSafePointCooperative
+}
+
 // goschedIfBusy yields the processor like gosched, but only does so if
 // there are no idle Ps or if we're on the only P and there's nothing in
 // the run queue. In both cases, there is freely available idle time.
@@ -4373,6 +4382,11 @@ func goschedguarded_m(gp *g) {
 	goschedImpl(gp, false)
 }
 
+func cooperativePreempt_m(gp *g) {
+	gp.safePointState |= gSafePointCooperative
+	goschedguarded_m(gp)
+}
+
 func gopreempt_m(gp *g) {
 	goschedImpl(gp, true)
 }
@@ -4387,7 +4401,7 @@ func preemptPark(gp *g) {
 		throw("bad g status")
 	}
 
-	if gp.asyncSafePoint {
+	if gp.safePointState&gSafePointAsync != 0 {
 		// Double-check that async preemption does not
 		// happen in SPWRITE assembly functions.
 		// isAsyncSafePoint must exclude this case.

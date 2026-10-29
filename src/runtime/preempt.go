@@ -318,7 +318,7 @@ func asyncPreempt2() {
 	// We can't grow the stack with untyped data from asyncPreempt, so switch to
 	// the system stack right away.
 	mcall(func(gp *g) {
-		gp.asyncSafePoint = true
+		gp.safePointState |= gSafePointAsync
 
 		// Move the extended register state from the P to the G. We do this now that
 		// we're on the system stack to avoid stack splits.
@@ -340,7 +340,7 @@ func asyncPreempt2() {
 	// We can't do this in asyncPreemptM because the park calls never return.
 	xRegRestore(gp)
 
-	gp.asyncSafePoint = false
+	gp.safePointState &^= gSafePointAsync
 }
 
 // asyncPreemptStack is the bytes of stack space required to inject an

@@ -150,7 +150,7 @@ func debugCallWrap(dispatch uintptr) {
 		// safe-point, since it has a few conservative frames
 		// at the bottom of the stack. This also prevents
 		// stack shrinks.
-		gp.asyncSafePoint = true
+		gp.safePointState |= gSafePointAsync
 
 		// Stash newg away so we can execute it below (mcall's
 		// closure can't capture anything).
@@ -195,7 +195,7 @@ func debugCallWrap(dispatch uintptr) {
 	// Undo the lockOSThread we did earlier.
 	unlockOSThread()
 
-	gp.asyncSafePoint = false
+	gp.safePointState &^= gSafePointAsync
 }
 
 type debugCallWrapArgs struct {

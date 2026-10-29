@@ -1253,7 +1253,10 @@ func isShrinkStackSafe(gp *g) bool {
 	// We also can't copy the stack if we're at an asynchronous
 	// safe-point because we don't have precise pointer maps for
 	// all frames.
-	if gp.asyncSafePoint {
+	if gp.safePointState&gSafePointAsync != 0 {
+		return false
+	}
+	if gp.safePointState&gSafePointCooperative != 0 {
 		return false
 	}
 	// We also can't *shrink* the stack in the window between the

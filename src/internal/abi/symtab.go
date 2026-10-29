@@ -73,6 +73,7 @@ const (
 	FuncID_abort
 	FuncID_asmcgocall
 	FuncID_asyncPreempt
+	FuncID_cooperativePreempt
 	FuncID_cgocallback
 	FuncID_corostart
 	FuncID_debugCallV2

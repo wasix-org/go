@@ -956,7 +956,7 @@ func scanstack(gp *g, gcw *gcWork) int64 {
 		println("stack trace goroutine", gp.goid)
 	}
 
-	if debugScanConservative && gp.asyncSafePoint {
+	if debugScanConservative && gp.safePointState&gSafePointAsync != 0 {
 		print("scanning async preempted goroutine ", gp.goid, " stack [", hex(gp.stack.lo), ",", hex(gp.stack.hi), ")\n")
 	}
 
@@ -968,7 +968,7 @@ func scanstack(gp *g, gcw *gcWork) int64 {
 	}
 
 	// Scan conservatively the extended register state.
-	if gp.asyncSafePoint {
+	if gp.safePointState&gSafePointAsync != 0 {
 		xRegScan(gp, gcw, &state)
 	}
 
@@ -1077,8 +1077,9 @@ func scanframeworker(frame *stkframe, state *stackScanState, gcw *gcWork) {
 	}
 
 	isAsyncPreempt := frame.fn.valid() && frame.fn.funcID == abi.FuncID_asyncPreempt
+	isCooperativePreempt := frame.fn.valid() && frame.fn.funcID == abi.FuncID_cooperativePreempt
 	isDebugCall := frame.fn.valid() && frame.fn.funcID == abi.FuncID_debugCallV2
-	if state.conservative || isAsyncPreempt || isDebugCall {
+	if state.conservative || isAsyncPreempt || isCooperativePreempt || isDebugCall {
 		if debugScanConservative {
 			println("conservatively scanning function", funcname(frame.fn), "at PC", hex(frame.continpc))
 		}
@@ -1114,11 +1115,10 @@ func scanframeworker(frame *stkframe, state *stackScanState, gcw *gcWork) {
 			scanConservative(frame.argp, n, nil, gcw, state)
 		}
 
-		if isAsyncPreempt || isDebugCall {
-			// This function's frame contained the
-			// registers for the asynchronously stopped
-			// parent frame. Scan the parent
-			// conservatively.
+		if isAsyncPreempt || isCooperativePreempt || isDebugCall {
+			// Async and debug frames contain registers from the stopped
+			// parent. A cooperative marker's caller may lack a precise
+			// stack map. Scan the parent conservatively in either case.
 			state.conservative = true
 		} else {
 			// We only wanted to scan those two frames

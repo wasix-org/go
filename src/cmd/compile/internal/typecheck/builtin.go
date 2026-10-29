@@ -38,6 +38,7 @@ var runtimeDecls = [...]struct {
 	{"gopanic", funcTag, 11},
 	{"gorecover", funcTag, 12},
 	{"goschedguarded", funcTag, 9},
+	{"cooperativePreempt", funcTag, 9},
 	{"goPanicIndex", funcTag, 14},
 	{"goPanicIndexU", funcTag, 16},
 	{"goPanicSliceAlen", funcTag, 14},
