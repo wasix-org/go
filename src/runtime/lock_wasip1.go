@@ -153,7 +153,9 @@ func beforeIdle(now, pollUntil int64) (gp *g, otherReady bool) {
 	if noteWaiters == 0 || pollUntil != 0 || netpollAnyWaiters() {
 		return nil, false
 	}
-	usleep(1e9) // arbitrary; the scheduler calls beforeIdle again
+	// The host may be unable to interrupt the sleep, so keep it short.
+	// The scheduler calls beforeIdle again.
+	usleep(1e6)
 	return nil, true
 }
 
